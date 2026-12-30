@@ -11,6 +11,25 @@ Main features:
 - deliberate deprioritization: parking needs a reason and a review date
 - a printable sync report for status meetings
 
+![The Now page: active items in priority order, items waiting on others, and the inbox](docs/screenshots/now.png)
+
+<details>
+<summary>More screenshots</summary>
+
+An item: journal entries, a notepad that turns lines into steps, and details including
+Pertains to.
+
+![An item page](docs/screenshots/item.png)
+
+Quarter at a Glance, compared with the previous quarter, printable or downloadable as
+Markdown.
+
+![Quarter at a Glance](docs/screenshots/quarter.png)
+
+</details>
+
+Screenshots show demo data from `scripts/demo_data.py`.
+
 ## How it works
 
 Each item is in exactly one state:
@@ -26,8 +45,8 @@ Each item is in exactly one state:
 
 ### Features
 
-- **Intake** (`+ New` or the `N` key): title, area, requester, source (verbal, email,
-  chat, …), size, due date, notes and steps.
+- **Intake** (`+ New` or the `N` key): title, Pertains to (ticket, product or client),
+  area, requester, source (verbal, email, chat, …), size, due date, notes and steps.
 - **Optional due dates.** An item's position in the ranking sets its priority, and nudges
   keep it from going stale. A due date adds "due soon" and "overdue" flags.
 - **Past work.** In the `+ New` form, *Already happened? Log past work* takes the date the
@@ -238,6 +257,52 @@ How sync runs:
 A proxy in front of the receiver should forward only `/api/sync/` (and `/api/health` for
 health checks). The rest of the API is unauthenticated.
 
+## Data privacy & security
+
+Taskmaster is built to keep data on the machine it runs on.
+
+**Storage**
+
+- All data is in one SQLite file, `data/taskmaster.db`, with daily copies in `data/backups/`
+  (the last 14 are kept). Nothing is stored anywhere else.
+- The files are not encrypted by the app. Use full-disk encryption (FileVault, BitLocker,
+  LUKS) on machines that hold sensitive work data.
+- Deleting an item removes it and its history from the database. It remains in the backups
+  until they rotate out (at most 14 days); delete those files to remove it sooner.
+- `/api/export` and the Markdown downloads contain whatever they show; treat them like the
+  database itself.
+
+**Network**
+
+- No telemetry, analytics or update checks. The page loads no external scripts, fonts or
+  images. The only outgoing connection is sync, and only when `TASKMASTER_SYNC_URL` is set.
+- There is no login. By default the app listens on `127.0.0.1` (localhost) only. To reach it
+  from other devices, put it behind a VPN (e.g. Tailscale, WireGuard) or a reverse proxy with
+  authentication; never expose it directly to the internet.
+- The server's access log records request paths, including search terms (`/api/items?q=`).
+
+**Sync between copies**
+
+- Off unless configured, and one way only: a copy either sends or receives, never both.
+- Every sync request needs the shared token (`TASKMASTER_SYNC_TOKEN`). The token is sent as
+  a bearer header, so use HTTPS or a private network between the copies. Keep it in `.env`
+  (git-ignored) and use a long random value.
+- By default, only the outline of an item leaves the sending copy: area, status, size,
+  dates and status changes. Titles and journal text are added only if switched on in the
+  sending copy's Settings.
+- Never sent, in any configuration: Pertains to, description, requester, names in hand-offs,
+  steps and the notepad. The receiving copy also discards any field it doesn't expect.
+- Items and milestones entered on the receiving copy for the sending copy are stored there
+  in full until the sending copy collects them. After that, the receiving copy keeps only
+  the shareable part (its backups may still hold the full entry for up to 14 days).
+
+**Recommended for work data**
+
+- Put identifying details (ticket numbers, client or product names) in **Pertains to**,
+  which stays on the copy where it was entered.
+- Leave title sharing off unless titles are free of confidential details.
+- Check the employer's policy before syncing work items to a personal device.
+
 ## Development
 
 ```bash
@@ -257,7 +322,7 @@ single page of plain JavaScript with no build step.
   - journal entries, notepad, steps, ranking and parking
   - weekly review, sync report, Quarter at a Glance and stats
   - past work
-  - one-way sync between copies
+  - one-way sync between copies, with optional title sharing and hand-overs
 - **Ideas:**
   - push notifications (e.g. ntfy) for new items and nudges
   - calendar import for due dates
