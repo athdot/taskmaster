@@ -28,7 +28,9 @@
 <dialog id="intake">
   <form id="intake-form" method="dialog">
     <h2>New item</h2>
+    <label id="target-row" hidden>Add to <span class="hint">another copy collects its items at its next sync</span><select name="handover_to"></select></label>
     <label>Title<input name="title" required autocomplete="off" placeholder="e.g. Update the monthly sales report"></label>
+    <label>Pertains to <span class="hint">optional: ticket, product or client; never synced</span><input name="pertains_to" autocomplete="off"></label>
     <div class="row">
       <label>Area<select name="area" required></select></label>
       <label>Size<select name="size"><option value="">–</option></select></label>

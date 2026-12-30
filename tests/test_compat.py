@@ -69,7 +69,7 @@ def test_receiver_accepts_payloads_from_older_and_newer_senders(env):
         it = c.get(f"/api/items/{HEX}").json()
         assert it["status"] == "active" and it["load_at_intake"] == 3
         st = c.get("/api/sync/status?origin=work", headers={"Authorization": f"Bearer {TOKEN}"}).json()
-        assert st["protocol"] == 1 and st["version"]
+        assert st["protocol"] == env["sync"].PROTOCOL and st["version"]
         assert c.get("/api/outbox").json()["received"][0]["version"] == "9.0.0"
 
 

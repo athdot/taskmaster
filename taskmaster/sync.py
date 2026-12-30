@@ -22,7 +22,7 @@ import re
 import urllib.error
 import urllib.request
 
-from . import __version__, db, items
+from . import __version__, db, handover, items
 
 log = logging.getLogger("taskmaster.sync")
 
@@ -39,17 +39,45 @@ BATCH = 500
 # - The sender refuses to push to a receiver with protocol < MIN_RECEIVER_PROTOCOL.
 # - Bump PROTOCOL only for a change the other side must understand; raise a MIN_ only when
 #   an old peer would otherwise store wrong data. Both appear in Settings as "update needed".
-PROTOCOL = 1
+PROTOCOL = 2  # 2 (0.3.0): optional titles/details ("share"), hand-over of items and actions
 MIN_SENDER_PROTOCOL = 1
 MIN_RECEIVER_PROTOCOL = 1
 
-# The only item fields that ever leave the work copy.
+# What the sending copy shares on top of the bare outline (its Settings, meta "sync_share").
+# Never shared, whatever this says: pertains_to, description, requester, waiting_on, notes'
+# names, steps and the notepad.
+SHARE_DEFAULT = {"titles": False, "details": False}
+
+
+def share(conn) -> dict:
+    return {**SHARE_DEFAULT, **{k: bool(v) for k, v in db.get_meta(conn, "sync_share", {}).items()
+                                if k in SHARE_DEFAULT}}
+
+
+def set_share(conn, new: dict) -> dict:
+    old = share(conn)
+    cur = {**old, **{k: bool(v) for k, v in new.items() if k in SHARE_DEFAULT}}
+    if cur != old:
+        db.set_meta(conn, "sync_share", cur)
+        db.set_meta(conn, "sync_resend", True)  # next push re-sends everything under the new rules
+        conn.commit()
+    return cur
+
+
+def placeholder(area: str, item_id: str) -> str:
+    return f"{area} item #{item_id[:4]}"
+
+
+# The only item fields that ever leave the work copy (plus "title" and event "detail" when shared).
 BARE_ITEM = ("id", "area", "status", "size", "due", "park_until", "reopen_count",
              "load_at_intake", "load_at_intake_area", "created_at", "updated_at",
              "first_delivered_at", "delivered_at", "closed_at")
 BARE_EVENT = ("id", "item_id", "at", "type", "from_status", "to_status")
 # Event types that are synced. Local-only ones (e.g. "notepad") are never sent.
 EVENT_TYPES = {"created", "status", "reopened", "note", "edit", "rank", "step"}
+# Event text sent when details are shared: journal entries and the reasons given for status and
+# priority changes. Never step texts (they may hold specifics) or edit records.
+DETAIL_TYPES = {"note", "status", "reopened", "rank"}
 
 TS = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
@@ -123,6 +151,8 @@ def _check_item(it: dict) -> dict:
         _bad("each item must be an object")
     # Anything else in the payload is ignored; missing optional fields get their defaults.
     out = {k: it.get(k, ITEM_DEFAULTS.get(k)) for k in BARE_ITEM}
+    title = it.get("title")
+    out["title"] = title.strip()[:300] if isinstance(title, str) and title.strip() else None
     if not isinstance(out["id"], str) or not HEX.fullmatch(out["id"]):
         _bad("item id must be 32 hex characters")
     if out["status"] not in items.STATUSES:
@@ -165,6 +195,8 @@ def _check_event(e: dict) -> dict | None:
     for k in ("from_status", "to_status"):
         if out[k] is not None and out[k] not in items.STATUSES:
             return None
+    detail = e.get("detail")
+    out["detail"] = detail[:4000] if isinstance(detail, str) else ""
     return out
 
 
@@ -195,25 +227,28 @@ def receive(conn, payload: dict, sender_ip: str = "") -> dict:
             _bad("invalid deleted entry")
         deleted.append(d)
 
+    raw_share = payload.get("share") if isinstance(payload.get("share"), dict) else {}
+    shared = {k: raw_share.get(k) is True for k in SHARE_DEFAULT}  # older senders share nothing
     st = status(conn, origin)
     counts = {"items": 0, "events": 0, "duplicate_events": 0, "skipped_events": 0, "deleted": 0}
     for it in new_items:
         row = conn.execute("SELECT origin, rank, status FROM items WHERE id = ?", (it["id"],)).fetchone()
-        if row and row["origin"] != origin:
+        if row and row["origin"] != origin and not handover.adopt(conn, it["id"], origin):
             _bad(f"item {it['id']} belongs to {row['origin']}, not {origin}")
         ranked = it["status"] in items.RANKED
+        title = it.pop("title")
+        title = title if shared["titles"] and title else placeholder(it["area"], it["id"])
         if row:
             rank = row["rank"] if ranked and row["rank"] is not None else (items._bottom_rank(conn) if ranked else None)
             sets = {k: v for k, v in it.items() if k != "id"}
-            sets.update(rank=rank, touched_at=it["updated_at"],
-                        title=f"{it['area']} item #{it['id'][:4]}")
+            sets.update(rank=rank, touched_at=it["updated_at"], title=title)
             conn.execute(f"UPDATE items SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
                          (*sets.values(), it["id"]))
             # The came-in date can be moved on the sender; keep the created event with it.
             conn.execute("UPDATE events SET at = ? WHERE item_id = ? AND type = 'created'",
                          (it["created_at"], it["id"]))
         else:
-            row = {**it, "title": f"{it['area']} item #{it['id'][:4]}", "origin": origin,
+            row = {**it, "title": title, "origin": origin,
                    "touched_at": it["updated_at"],
                    "rank": items._bottom_rank(conn) if ranked else None}
             conn.execute(f"INSERT INTO items({', '.join(row)}) VALUES({', '.join('?' * len(row))})",
@@ -230,12 +265,17 @@ def receive(conn, payload: dict, sender_ip: str = "") -> dict:
         if not known or known["origin"] != origin:
             counts["skipped_events"] += 1  # item deleted on the sender since; its tombstone follows
         else:
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO events(item_id, at, type, from_status, to_status, remote_id) "
-                "VALUES(?, ?, ?, ?, ?, ?)",
-                (e["item_id"], e["at"], e["type"], e["from_status"], e["to_status"], f"{origin}:{e['id']}"),
-            )
-            counts["events" if cur.rowcount else "duplicate_events"] += 1
+            rid = f"{origin}:{e['id']}"
+            detail = e["detail"] if shared["details"] else ""
+            if conn.execute("SELECT 1 FROM events WHERE remote_id = ?", (rid,)).fetchone():
+                conn.execute("UPDATE events SET detail = ? WHERE remote_id = ?", (detail, rid))
+                counts["duplicate_events"] += 1
+            else:
+                conn.execute(
+                    "INSERT INTO events(item_id, at, type, from_status, to_status, detail, remote_id) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?)",
+                    (e["item_id"], e["at"], e["type"], e["from_status"], e["to_status"], detail, rid))
+                counts["events"] += 1
         last_ev = max(last_ev, e["id"])
 
     last_del = st["last_deleted_id"]
@@ -244,7 +284,16 @@ def receive(conn, payload: dict, sender_ip: str = "") -> dict:
         counts["deleted"] += cur.rowcount
         last_del = max(last_del, d["id"])
 
+    # Apply the sender's current sharing rules to everything already received from it.
+    if not shared["titles"]:
+        conn.execute("UPDATE items SET title = area || ' item #' || substr(id, 1, 4) "
+                     "WHERE origin = ? AND handover = ''", (origin,))
+    if not shared["details"]:
+        conn.execute("UPDATE events SET detail = '' WHERE remote_id LIKE ? AND detail != ''",
+                     (f"{origin}:%",))
+
     db.set_meta(conn, _state_key(origin), {
+        "share": shared,
         "last_event_id": last_ev, "last_deleted_id": last_del,
         "last_push_at": db.now(), "from": sender_ip,
         "version": str(payload.get("version") or "")[:20] or None, "protocol": protocol,
@@ -278,17 +327,31 @@ def outgoing(conn, after_event: int, after_deleted: int) -> dict:
     """The next batch to send: bare events after the cursor, the items they touch, tombstones.
 
     Events of items deleted since are still sent: the receiver skips them and moves on."""
-    events = [dict(r) for r in conn.execute(
-        f"SELECT {', '.join(BARE_EVENT)} FROM events WHERE id > ? AND remote_id IS NULL "
-        f"AND type IN ({', '.join(repr(t) for t in sorted(EVENT_TYPES))}) "
-        "ORDER BY id LIMIT ?", (after_event, BATCH))]
+    sh = share(conn)
+    events = []
+    for r in conn.execute(
+            f"SELECT {', '.join(BARE_EVENT)}, detail FROM events WHERE id > ? AND remote_id IS NULL "
+            f"AND type IN ({', '.join(repr(t) for t in sorted(EVENT_TYPES))}) "
+            "ORDER BY id LIMIT ?", (after_event, BATCH)):
+        e = dict(r)
+        detail = e.pop("detail")
+        if sh["details"] and e["type"] in DETAIL_TYPES and detail:
+            e["detail"] = detail
+        events.append(e)
     ids = sorted({e["item_id"] for e in events})
-    found = [dict(r) for r in conn.execute(
-        f"SELECT {', '.join(BARE_ITEM)} FROM items WHERE origin = ? AND id IN ({','.join('?' * len(ids))})",
-        (db.INSTANCE, *ids))] if ids else []
+    found = []
+    if ids:
+        for r in conn.execute(
+                f"SELECT {', '.join(BARE_ITEM)}, title FROM items WHERE origin = ? "
+                f"AND id IN ({','.join('?' * len(ids))})", (db.INSTANCE, *ids)):
+            it = dict(r)
+            title = it.pop("title")
+            if sh["titles"]:
+                it["title"] = title
+            found.append(it)
     deleted = [dict(r) for r in conn.execute(
         "SELECT id, item_id FROM sync_deleted WHERE id > ? ORDER BY id LIMIT ?", (after_deleted, BATCH))]
-    return {"origin": db.INSTANCE, "protocol": PROTOCOL, "version": __version__,
+    return {"origin": db.INSTANCE, "protocol": PROTOCOL, "version": __version__, "share": sh,
             "items": found, "events": events, "deleted": deleted}
 
 
@@ -309,17 +372,32 @@ def push_once(conn) -> dict:
         raise UpgradeRequired(
             f"The receiving copy (version {their_version}) needs a newer version of this copy. "
             "Update this copy: git pull, uv sync, then restart it.")
+    conn.commit()
+    if their_protocol >= 2:  # receivers before 0.3.0 have no hand-overs
+        got = handover.collect(
+            conn, lambda: _call("GET", f"/handover?origin={db.INSTANCE}"),
+            lambda body: _call("POST", "/handover/ack", body))
+        if any(got.values()):
+            sent["collected"] = got
     cur_ev, cur_del = st["last_event_id"], st["last_deleted_id"]
+    # After the sharing settings change, everything is sent again under the new rules
+    # (the receiver updates what it has; its cursor stays where it was until we pass it).
+    resend = bool(db.get_meta(conn, "sync_resend", False)) and their_protocol >= 2
+    pos = 0 if resend else cur_ev
     while True:
-        batch = outgoing(conn, cur_ev, cur_del)
+        batch = outgoing(conn, pos, cur_del)
         if not batch["events"] and not batch["deleted"]:
             break
         res = _call("POST", "/push", batch)
-        for k in sent:
+        for k in ("events", "items", "deleted"):
             sent[k] += len(batch[k])
-        if (res["last_event_id"], res["last_deleted_id"]) == (cur_ev, cur_del):
+        new_pos = max([res["last_event_id"], *(e["id"] for e in batch["events"])])
+        if (new_pos, res["last_deleted_id"]) == (pos, cur_del):
             raise RuntimeError("the receiver accepted the push but its cursor did not move")
-        cur_ev, cur_del = res["last_event_id"], res["last_deleted_id"]
+        pos, cur_del = new_pos, res["last_deleted_id"]
+        cur_ev = res["last_event_id"]
+    if resend:
+        db.set_meta(conn, "sync_resend", False)
     db.set_meta(conn, "sync_out", {
         **db.get_meta(conn, "sync_out", {}),
         "last_ok_at": db.now(), "last_error": None, "cursor": cur_ev, "last_sent": sent,

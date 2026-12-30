@@ -10,7 +10,7 @@ from fastapi import Body, Depends, FastAPI, Header, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, db, export_md, items, quarter, review, stats, sync
+from . import __version__, db, export_md, handover, items, quarter, review, stats, sync
 
 STATIC = Path(__file__).parent / "static"
 
@@ -110,7 +110,9 @@ async def missing(_, exc):
 @app.get("/api/settings")
 def get_settings(conn: sqlite3.Connection = Conn):
     return {**db.settings(conn), "statuses": items.STATUSES, "sources": items.SOURCES,
-            "sizes": items.SIZES, "today": db.today().isoformat()}
+            "sizes": items.SIZES, "today": db.today().isoformat(),
+            "sync_share": sync.share(conn), "sends": bool(sync.SYNC_URL),
+            "handover_targets": handover.targets(conn) if sync.receives() else []}
 
 
 @app.put("/api/settings")
@@ -125,6 +127,8 @@ def put_settings(data: dict = Body(...), conn: sqlite3.Connection = Conn):
         db.set_meta(conn, "nudge", nudge)
     if "hide_synced" in data:
         db.set_meta(conn, "hide_synced", bool(data["hide_synced"]))
+    if isinstance(data.get("sync_share"), dict):
+        sync.set_share(conn, data["sync_share"])
     conn.commit()
     return get_settings(conn)
 
@@ -144,7 +148,20 @@ def list_items(status: str | None = None, area: str | None = None, q: str | None
 
 @app.post("/api/items", status_code=201)
 def create_item(data: dict = Body(...), conn: sqlite3.Connection = Conn):
+    if data.get("handover_to"):
+        return handover.create_for(conn, str(data["handover_to"]), data)
     return items.create(conn, data)
+
+
+@app.post("/api/items/{item_id}/remote_actions", status_code=201)
+def queue_remote_action(item_id: str, data: dict = Body(...), conn: sqlite3.Connection = Conn):
+    """A milestone or journal entry for an item synced from another copy, applied there."""
+    return handover.queue_action(conn, item_id, data)
+
+
+@app.delete("/api/remote_actions/{action_id}", status_code=204)
+def cancel_remote_action(action_id: int, conn: sqlite3.Connection = Conn):
+    handover.cancel_action(conn, action_id)
 
 
 @app.get("/api/items/{item_id}")
@@ -283,6 +300,24 @@ def sync_push(request: Request, data: dict = Body(...), authorization: str | Non
     sync.check_token(authorization)
     ip = (x_forwarded_for or "").split(",")[0].strip() or (request.client.host if request.client else "")
     return sync.receive(conn, data, sender_ip=ip)
+
+
+@app.get("/api/sync/handover")
+def sync_handover(origin: str = Query(..., pattern=r"^[a-z0-9_-]{1,32}$"),
+                  authorization: str | None = Header(None), conn: sqlite3.Connection = Conn):
+    """Items and changes entered here for the sending copy `origin`, for it to collect."""
+    sync.check_token(authorization)
+    return handover.pending(conn, origin)
+
+
+@app.post("/api/sync/handover/ack")
+def sync_handover_ack(data: dict = Body(...), authorization: str | None = Header(None),
+                      conn: sqlite3.Connection = Conn):
+    sync.check_token(authorization)
+    origin = data.get("origin")
+    if not isinstance(origin, str) or not origin:
+        raise items.Invalid("origin is required")
+    return handover.acknowledge(conn, origin, data)
 
 
 # This copy's own sync state, for the Settings page (a proxy in front of /api/sync should not expose it).

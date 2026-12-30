@@ -170,17 +170,39 @@ The sending copy pushes only the **outline** of its items:
 - timestamps, reopen count and workload at intake
 - the status events the stats are computed from
 
-It never pushes titles, descriptions, notes, names or steps (see `BARE_ITEM` and
-`BARE_EVENT` in `taskmaster/sync.py`). Details stay on the sending machine, and the
-receiving copy can still use the items for planning and stats. On the receiving copy,
-synced items:
+Two switches in the sending copy's Settings add more, both off by default:
+
+- **Also share titles**
+- **Also share journal entries** and the reasons given for status and priority changes
+
+Never sent, whatever the switches say: **Pertains to** (a field for the sensitive context of
+an item, such as a ticket, product or client), description, requester, names in hand-offs,
+steps and the notepad (see `BARE_ITEM`, `BARE_EVENT` and `DETAIL_TYPES` in
+`taskmaster/sync.py`). The receiving copy can still use the items for planning and stats.
+Turning a switch off removes what was shared at the next sync. On the receiving copy, synced
+items:
 
 - are read-only, but can be ranked
 - are labelled "Synced"
 - can be hidden everywhere with one switch in Settings
 
+### Adding work for the sending copy from the receiving one
+
+The receiving copy (for example, the one reachable from a phone) can't reach the sending
+copy, so the sending copy **collects** what was entered for it on each sync:
+
+- **New items:** in **+ New**, choose "Add to: the work copy". The item is stored with all its
+  fields and stays editable until the sending copy collects it. It is then created there with
+  its full history, and the receiving copy keeps only what the sharing switches allow.
+- **Milestones and journal entries** for a synced item: "+ Milestone or journal entry" on its
+  page. They are applied in the sending copy as dated milestones (dated when entered). If one
+  can't be applied, for example because the item was delivered in the meantime, the item page
+  shows why.
+
+Collecting needs version 0.3.0 or later on both copies; older copies keep syncing as before.
+
 ```
-sending copy --GET /api/sync/status, POST /api/sync/push--> receiving copy
+sending copy --GET /api/sync/status, GET /api/sync/handover, POST /api/sync/push--> receiving copy
              (directly, or through any proxy that forwards to /api/sync/)
 ```
 

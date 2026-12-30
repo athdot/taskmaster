@@ -78,7 +78,8 @@ function plusDays(n) {
 let toastTimer;
 function toast(html, { ms = 3500, keep = false } = {}) {
   const t = $("#toast");
-  t.innerHTML = html;
+  // Plain messages in one span, so a link inside stays part of the sentence (the toast is a flex row).
+  t.innerHTML = /<(input|button)/.test(html) ? html : `<span>${html}</span>`;
   t.classList.add("show");
   clearTimeout(toastTimer);
   if (!keep) toastTimer = setTimeout(() => t.classList.remove("show"), ms);
@@ -192,6 +193,8 @@ function card(it, { drag = false, quick = true } = {}) {
   const note = it.last_note ? `<div class="note">“${esc(it.last_note.detail.slice(0, 140))}${it.last_note.detail.length > 140 ? "…" : ""}”</div>` : "";
   const synced = it.origin !== S.instance;
   if (synced) sub.unshift(`<span class="synced" title="Synced from the ${esc(it.origin)} copy (read-only)">Synced: ${esc(it.origin)}</span>`);
+  if (it.handover) sub.unshift(`<span class="synced" title="Moves to the ${esc(it.handover.split(":")[0])} copy at its next sync">For ${esc(it.handover.split(":")[0])} copy</span>`);
+  if (it.pertains_to) sub.push(`<span>${esc(it.pertains_to)}</span>`);
   let q = "";
   if (quick && !synced) {
     if (it.status === "inbox") q = `<button class="small" data-act="active" title="Start">Start</button>`;
@@ -388,9 +391,9 @@ async function viewItem(id) {
       <p class="no-print"><a href="javascript:history.back()">← Back</a></p>
       <div class="item-head"><h1>${esc(it.title)}</h1>
         <span class="status-pill s-${it.status}">${STATUS_LABEL[it.status]}${it.position ? " · #" + it.position : ""}</span></div>
-      <div class="alert" style="margin-bottom:1rem">Synced from the <b>${esc(it.origin)}</b> copy. Only the outline is synced (area, status, size, dates), never the title or notes. Edit it in that copy; its priority can still be set here.</div>
+      <div class="alert" style="margin-bottom:1rem">Synced from the <b>${esc(it.origin)}</b> copy: the outline (area, status, size, dates), plus the title and journal text if that copy shares them. Pertains to, description, requester, names, steps and the notepad stay in that copy. Its priority can be set here.</div>
       <div class="grid2">
-        <div>${notepadPanel(it, { steps: false })}<div class="panel"><h3>History</h3><ul class="timeline">${ev}</ul></div></div>
+        <div>${remotePanel(it)}${notepadPanel(it, { steps: false })}<div class="panel"><h3>History</h3><ul class="timeline">${ev}</ul></div></div>
         <div class="panel"><h3>Metrics</h3><dl class="kv">
           <dt>Area</dt><dd>${areaTag(it.area)}</dd>
           ${it.size ? `<dt>Size</dt><dd>${esc(it.size)}</dd>` : ""}
@@ -404,14 +407,20 @@ async function viewItem(id) {
         </dl></div>
       </div>`;
     wireNotepad(it, () => viewItem(id));
+    wireRemote(it, () => viewItem(id));
     return;
   }
+  const ho = it.handover ? it.handover.split(":") : null;
+  const hoNote = !ho ? "" : ho[1] === "collected"
+    ? `<div class="alert" style="margin-bottom:1rem">Collected by the <b>${esc(ho[0])}</b> copy; read-only here. Once that copy syncs it back, only its outline is kept here.</div>`
+    : `<div class="alert" style="margin-bottom:1rem">For the <b>${esc(ho[0])}</b> copy: it moves there, with all fields, the next time that copy syncs. It can still be edited here until then.${it.handover_error ? ` <span class="error">Last attempt: ${esc(it.handover_error)}</span>` : ""}</div>`;
   view.innerHTML = `
     <p class="no-print"><a href="javascript:history.back()">← Back</a></p>
     <div class="item-head">
       <h1 id="title" contenteditable="plaintext-only" spellcheck="true" title="Click to edit">${esc(it.title)}</h1>
       <span class="status-pill s-${it.status}">${STATUS_LABEL[it.status]}${it.status === "waiting" ? " on " + esc(it.waiting_on) : ""}${it.position ? " · #" + it.position : ""}</span>
     </div>
+    ${hoNote}
     ${it.status === "parked" ? `<div class="alert" style="margin-bottom:1rem">Parked until ${dayStr(it.park_until)}: ${esc(it.park_reason)}</div>` : ""}
     <div class="btns" style="margin-bottom:1rem">${actionsFor(it).map(([s, l]) => `<button data-status="${s}" class="${s === "delivered" ? "primary" : ""}">${l}</button>`).join("")}</div>
     <div class="grid2">
@@ -433,6 +442,7 @@ async function viewItem(id) {
         <div class="panel">
           <h3>Details</h3>
           <form id="edit-form">
+            <label>Pertains to <span class="hint">ticket, product or client; never synced</span><input name="pertains_to" value="${esc(it.pertains_to || "")}" autocomplete="off"></label>
             <label>Description<textarea name="description" rows="3">${esc(it.description)}</textarea></label>
             <div class="row">
               <label>Area<select name="area">${opt(S.areas.includes(it.area) ? S.areas : [...S.areas, it.area], it.area)}</select></label>
@@ -513,10 +523,53 @@ async function viewItem(id) {
   };
 }
 
+// Changes to another copy's item, collected and applied by that copy at its next sync.
+function remotePanel(it) {
+  const t = (S.handover_targets || []).find((x) => x.origin === it.origin);
+  if (!t) return "";
+  const STATE = { pending: "Waiting for the next sync", applied: "Applied", failed: "Not applied" };
+  const rows = (it.remote_actions || []).filter((a) => a.state !== "applied" || Date.now() - new Date(a.done_at) < 14 * 864e5);
+  return `<div class="panel">
+    <h3 class="split">Changes for the ${esc(it.origin)} copy <button class="small" id="remote-add">+ Milestone or journal entry</button></h3>
+    ${t.can_collect ? `<p class="muted small">Applied in the ${esc(it.origin)} copy at its next sync, dated when entered here.</p>`
+      : `<p class="error small">The ${esc(it.origin)} copy runs version ${esc(t.version || "before 0.2.0")}, which can't collect changes. Update it to 0.3.0 or later.</p>`}
+    ${rows.length ? `<ul class="timeline">${rows.map((a) => `<li data-aid="${a.id}"><div class="when">${when(a.payload.at)}</div><div class="what">${remoteText(a.payload)} <span class="muted">· ${STATE[a.state]}${a.state === "applied" && a.done_at ? " " + when(a.done_at) : ""}</span>${a.result ? ` <span class="error">${esc(a.result)}</span>` : ""}${a.state !== "applied" ? ` <button class="link x" title="${a.state === "pending" ? "Cancel" : "Dismiss"}">${a.state === "pending" ? "Cancel" : "Dismiss"}</button>` : ""}</div></li>`).join("")}</ul>` : ""}
+  </div>`;
+}
+
+function remoteText(p) {
+  const d = p.reason ? `: ${esc(p.reason)}` : "";
+  if (p.status === "note") return `<b>Journal entry</b>${d}`;
+  if (p.status === "waiting") return `<b>Handed off</b> to ${esc(p.waiting_on || "")}${d}`;
+  if (p.status === "parked") return `<b>Parked</b> until ${dayStr(p.park_until)}${d}`;
+  return `<b>${STATUS_LABEL[p.status]}</b>${d}`;
+}
+
+function wireRemote(it, reload) {
+  const add = $("#remote-add");
+  if (!add) return;
+  add.onclick = async () => {
+    const r = await ask(`Change for the ${it.origin} copy`, [
+      { name: "status", label: "What happened", type: "select", options: [["note", "Journal entry"], ...MILESTONE.filter(([v]) => v !== "note")], value: "note" },
+      { name: "date", label: "Date", type: "date", required: true, value: todayStr(), max: todayStr() },
+      { name: "time", label: "Time (optional)", type: "time" },
+      { name: "waiting_on", label: "Handed to", list: "people", when: "status=waiting" },
+      { name: "reason", label: "Text or reason (required for journal entries, parking and dropping)", type: "textarea" },
+      { name: "park_until", label: "Review date", type: "date", when: "status=parked" },
+    ], "Queue");
+    if (!r) return;
+    const at = r.time ? `${r.date}T${r.time}` : r.date === todayStr() ? undefined : r.date;
+    await api("POST", `/api/items/${it.id}/remote_actions`, { status: r.status, at, waiting_on: r.waiting_on, reason: r.reason, park_until: r.park_until || null })
+      .then(() => { toast(`Queued for the ${esc(it.origin)} copy`); reload(); }, fail);
+  };
+  $$("[data-aid] .x").forEach((b) => b.onclick = () =>
+    api("DELETE", `/api/remote_actions/${b.closest("[data-aid]").dataset.aid}`).then(reload, fail));
+}
+
 function eventText(e) {
   const d = e.detail ? `: ${esc(e.detail)}` : "";
   switch (e.type) {
-    case "created": return `<b>Received</b> (${STATUS_LABEL[e.to_status]})${e.meta?.load ? `, ${e.meta.load} other items open` : ""}`;
+    case "created": return `<b>Received</b> (${STATUS_LABEL[e.to_status]})${e.meta?.load ? `, ${e.meta.load} other items open` : ""}${e.meta?.handed_over ? ", entered in another copy" : ""}`;
     case "note": return e.detail ? `<b>Note:</b> ${esc(e.detail)}` : "<b>Note added</b>";
     case "step": return e.detail ? `✓ Step done: ${esc(e.detail)}` : "✓ Step done";
     case "rank": return e.meta.from ? `<b>Priority changed</b> #${e.meta.from} → #${e.meta.to}${d}` : `<b>Priority changed</b>${d}`;
@@ -839,6 +892,9 @@ function openIntake() {
   f.reset();
   $("#intake-error").textContent = "";
   f.area.innerHTML = S.areas.map((a) => `<option ${a === area ? "selected" : ""}>${esc(a)}</option>`).join("");
+  const targets = S.handover_targets || [];
+  $("#target-row").hidden = !targets.length;
+  f.handover_to.innerHTML = `<option value="">This copy</option>` + targets.map((t) => `<option value="${esc(t.origin)}">The ${esc(t.origin)} copy</option>`).join("");
   $("#past").open = false;
   $("#past-rows").innerHTML = "";
   f.came_in.max = todayStr();
@@ -885,7 +941,8 @@ async function submitIntake(e) {
   const f = e.target;
   const d = Object.fromEntries(new FormData(f));
   const body = {
-    title: d.title, area: d.area, size: d.size, due: d.due || null, requester: d.requester,
+    title: d.title, pertains_to: d.pertains_to, area: d.area, size: d.size, due: d.due || null, requester: d.requester,
+    handover_to: d.handover_to || undefined,
     source: d.source, note: d.note, checklist: d.checklist.split("\n"), status: d.start ? "active" : "inbox",
   };
   if ($("#past").open) {
@@ -903,7 +960,7 @@ async function submitIntake(e) {
   try {
     const it = await api("POST", "/api/items", body);
     $("#intake").close();
-    toast(`${body.history ? "Logged" : "Added"} <a href="#/item/${it.id}" style="color:inherit;text-decoration:underline">${esc(it.title)}</a>`);
+    toast(`${body.history ? "Logged" : "Added"} <a href="#/item/${it.id}" style="color:inherit;text-decoration:underline">${esc(it.title)}</a>${it.handover ? ` for the ${esc(it.handover)} copy` : ""}`);
     loadPeople();
     route();
   } catch (err) { $("#intake-error").textContent = err.message; }
@@ -931,7 +988,11 @@ async function renderSyncPanel() {
     parts.push(`<p class="muted">A newer version (${esc(o.receiver_version)}) runs on the receiving copy; this copy is ${esc(o.version)}. Sync still works; updating is optional. ${UPDATE}</p>`);
   }
   if (o.configured) {
-    parts.push(`<p>Sends the outline of this copy's items (area, status, size, dates, never titles or notes) to <code>${esc(o.url)}</code> every ${Math.round(o.every_seconds / 60)} min.</p>
+    const sh = S.sync_share || {};
+    parts.push(`<p>Sends the outline of this copy's items (area, status, size, dates) to <code>${esc(o.url)}</code> every ${Math.round(o.every_seconds / 60)} min, and collects items and changes entered for this copy there.</p>
+      <label class="check"><input type="checkbox" id="share-titles" ${sh.titles ? "checked" : ""}> Also share titles</label>
+      <label class="check"><input type="checkbox" id="share-details" ${sh.details ? "checked" : ""}> Also share journal entries and the reasons given for status and priority changes</label>
+      <p class="muted small">Never shared: Pertains to, description, requester, names in hand-offs, steps and the notepad.</p>
       <dl class="kv"><dt>Last success</dt><dd>${o.last_ok_at ? when(o.last_ok_at) : "never"}</dd>
       <dt>Waiting to send</dt><dd>${o.pending_changes ?? "–"} changes</dd>
       ${o.last_error ? `<dt>Last error</dt><dd class="error">${esc(o.last_error)} (${when(o.last_error_at)})</dd>` : ""}</dl>
@@ -954,6 +1015,13 @@ async function renderSyncPanel() {
     catch (e) { fail(e); }
     renderSyncPanel();
   };
+  $$("#share-titles, #share-details").forEach((box) => box.onchange = async () => {
+    const sync_share = { titles: $("#share-titles").checked, details: $("#share-details").checked };
+    try {
+      S = { ...S, ...(await api("PUT", "/api/settings", { sync_share })) };
+      toast("Saved. The next sync applies it to all items.");
+    } catch (e) { fail(e); }
+  });
   const hide = $("#hide-synced");
   if (hide) hide.onchange = async () => {
     S = { ...S, ...(await api("PUT", "/api/settings", { hide_synced: hide.checked })) };

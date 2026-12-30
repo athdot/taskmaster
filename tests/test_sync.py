@@ -17,8 +17,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("TASKMASTER_SYNC_URL", raising=False)
     from taskmaster import db
     importlib.reload(db)
-    from taskmaster import items, review, stats, sync
-    for m in (items, review, stats, sync):
+    from taskmaster import handover, items, review, stats, sync
+    for m in (items, handover, review, stats, sync):
         importlib.reload(m)
     from taskmaster import app as app_mod
     importlib.reload(app_mod)

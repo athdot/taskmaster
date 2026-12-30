@@ -15,7 +15,7 @@ RANKED = ("active", "waiting")
 SOURCES = ["verbal", "email", "chat", "meeting", "ticket", "self", "other"]
 SIZES = ["S", "M", "L", "XL"]
 
-EDITABLE = {"title", "description", "area", "requester", "source", "size", "due", "nudge_days"}
+EDITABLE = {"title", "pertains_to", "description", "area", "requester", "source", "size", "due", "nudge_days"}
 
 
 class Invalid(ValueError):
@@ -111,6 +111,7 @@ def create(conn: sqlite3.Connection, data: dict) -> dict:
     item = {
         "id": db.new_id(),
         "description": "",
+        "pertains_to": "",
         "requester": "",
         "source": "",
         "size": "",
@@ -167,6 +168,9 @@ def _own(conn, item_id) -> sqlite3.Row:
     row = _row(conn, item_id)
     if row["origin"] != db.INSTANCE:
         raise Invalid(f"This item is synced from the {row['origin']} copy and is read-only here. Edit it in that copy.")
+    if row["handover"].endswith(":collected"):
+        raise Invalid(f"This item was handed over to the {row['handover'].split(':')[0]} copy and "
+                      "is read-only here. Further changes are made there.")
     return row
 
 
@@ -184,6 +188,10 @@ def get(conn: sqlite3.Connection, item_id: str, full: bool = True) -> dict:
             for c in conn.execute(
                 "SELECT * FROM checklist WHERE item_id = ? ORDER BY position", (item_id,)
             )
+        ]
+        item["remote_actions"] = [
+            {**dict(r), "payload": json.loads(r["payload"])}
+            for r in conn.execute("SELECT * FROM remote_actions WHERE item_id = ? ORDER BY id", (item_id,))
         ]
     return item
 
@@ -599,8 +607,8 @@ def listing(conn, *, status=None, area=None, q=None, limit=500) -> list[dict]:
         args.append(area)
     if q:
         sql += (" AND (title LIKE ? OR description LIKE ? OR requester LIKE ? OR waiting_on LIKE ?"
-                " OR notepad LIKE ?)")
-        args += [f"%{q}%"] * 5
+                " OR notepad LIKE ? OR pertains_to LIKE ?)")
+        args += [f"%{q}%"] * 6
     sql += " ORDER BY CASE WHEN rank IS NULL THEN 1 ELSE 0 END, rank, updated_at DESC LIMIT ?"
     args.append(limit)
     return decorate(conn, [dict(r) for r in conn.execute(sql, args)])

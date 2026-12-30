@@ -137,6 +137,26 @@ def _migrate(conn) -> None:
     # 2026-12-30 notepad: free-form working notes per item, local to this copy (never synced).
     if "notepad" not in _columns(conn, "items"):
         conn.execute("ALTER TABLE items ADD COLUMN notepad TEXT NOT NULL DEFAULT ''")
+    # 2026-12-30 (0.3.0): "Pertains to" (sensitive context, never synced), and hand-over of items
+    # created here for another copy (handover = 'pending' until that copy collects them).
+    cols = _columns(conn, "items")
+    for col, ddl in (("pertains_to", "TEXT NOT NULL DEFAULT ''"), ("handover", "TEXT NOT NULL DEFAULT ''"),
+                     ("handover_error", "TEXT NOT NULL DEFAULT ''")):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE items ADD COLUMN {col} {ddl}")
+    # Changes to another copy's items, queued here until that copy collects them.
+    conn.execute("""CREATE TABLE IF NOT EXISTS remote_actions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        origin TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending',
+        result TEXT NOT NULL DEFAULT '',
+        done_at TEXT
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS remote_actions_state ON remote_actions(origin, state)")
 
 
 def origin_sql(conn, alias: str = "") -> str:

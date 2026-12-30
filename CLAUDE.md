@@ -12,6 +12,7 @@ for what it does. Machine-specific notes, if any, are in `CLAUDE.local.md` (git-
 - `taskmaster/quarter.py`: Quarter at a Glance (`/api/quarter?year&q&area`), current vs previous quarter, all from items + events.
 - `taskmaster/export_md.py`: Markdown for both reports (`/api/report.md`, `/api/quarter.md`, served as attachments).
 - Notepad: `items.notepad` column, `PUT /api/items/{id}/notepad`. Local only: allowed on synced items, never sent (`notepad` events are not in `sync.EVENT_TYPES`, so `outgoing()` skips them). At most one `notepad` event per item per day.
+- `taskmaster/handover.py`: items and milestones entered on the receiving copy for a sending copy (see Design rules).
 - `taskmaster/sync.py`: one-way sync between copies. Receiver `/api/sync/status|push` (bearer token); sender loop when `TASKMASTER_SYNC_URL` is set; `/api/outbox` = this copy's sync state for Settings. A copy with a sync URL sends and never receives.
 - `taskmaster/app.py`: FastAPI routes under `/api`, serves `static/`.
 - `taskmaster/static/`: one-page UI, hash routes, no build step.
@@ -24,7 +25,8 @@ for what it does. Machine-specific notes, if any, are in `CLAUDE.local.md` (git-
 - Never commit `data/`, `.env`, `compose.override.yml` or `CLAUDE.local.md`.
 
 ## Design rules
-- Sync sends **bare** items only: the fields in `BARE_ITEM` / `BARE_EVENT`, never titles, descriptions, notes, names or steps. The receiver also ignores anything else. Don't widen these without making it opt-in.
+- Sync sends **bare** items: the fields in `BARE_ITEM` / `BARE_EVENT`. Titles and event text (`DETAIL_TYPES`: note, status, reopened, rank) only when the sender opts in (`meta sync_share`, Settings; changing it sets `sync_resend`, so the next push re-sends all and the receiver re-applies the rules). Never `pertains_to`, description, requester, waiting_on, steps or the notepad. The receiver ignores anything else and stores titles/details only if the payload's `share` says so (older senders: never). Don't widen these without making it opt-in.
+- Hand-overs (`taskmaster/handover.py`, protocol 2): the receiver queues items (`items.handover = <sender>`, then `<sender>:collected`, read-only) and actions (`remote_actions`) for a sender; the sender collects them in `push_once` (`GET /api/sync/handover`, `POST /api/sync/handover/ack`) before pushing. The sender's next push adopts the item (`handover.adopt`: origin flips, local events and never-synced fields erased). Applied action keys are kept in `meta handover_done:<receiver>` so nothing is applied twice.
 - Synced items are read-only on the receiver (`items._own`), rankable, and hideable (`meta.hide_synced`, applied via `db.origin_sql`).
 - Pushes are idempotent: events stored with `remote_id = "<origin>:<id>"` (unique). Cursor per origin in `meta sync_in:<origin>`. If a sender's DB is reset, its event ids restart: clear `sync_in:<origin>` on the receiver first.
 - `/api/health` stays unauthenticated and fast (proxies poll it).
