@@ -181,3 +181,16 @@ def test_area_owner_routes_new_items_by_default(env):
     assert work(items.get, auto["id"])["title"] == "Goes to work"
     titles = {i["title"] for i in _personal(env, "GET", "/api/items")}
     assert {"Chosen: stays here", "Groceries"} <= titles  # the fusion: both copies' items in one list
+
+
+def test_a_copy_with_no_items_is_known_after_its_first_sync(env):
+    sync, work = env["sync"], env["work"]
+    assert _personal(env, "GET", "/api/settings")["handover_targets"] == []
+    assert work(sync.push_once) == {"events": 0, "items": 0, "deleted": 0}  # nothing to send
+    t = _personal(env, "GET", "/api/settings")["handover_targets"]
+    assert [x["origin"] for x in t] == ["work"] and t[0]["can_collect"] and t[0]["last_contact_at"]
+    _personal(env, "PUT", "/api/settings", {"area_owner": {"Work": "work"}})
+    new = _personal(env, "POST", "/api/items", {"title": "First item, from the phone", "area": "Work"})
+    assert new["handover"] == "work"
+    assert work(sync.push_once)["collected"]["items"] == 1
+    assert _personal(env, "GET", f"/api/items/{new['id']}")["origin"] == "work"

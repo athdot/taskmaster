@@ -39,6 +39,7 @@ def targets(conn) -> list[dict]:
         out.append({"origin": origin, "version": st.get("version"),
                     "can_collect": (st.get("protocol") or 1) >= PROTOCOL_NEEDED,
                     "last_push_at": st.get("last_push_at"),
+                    "last_contact_at": st.get("last_contact_at") or st.get("last_push_at"),
                     # Areas that copy's items use, with counts (to suggest area owners).
                     "areas": {a["area"]: a["n"] for a in conn.execute(
                         "SELECT area, COUNT(*) AS n FROM items WHERE origin = ? GROUP BY area ORDER BY n DESC",

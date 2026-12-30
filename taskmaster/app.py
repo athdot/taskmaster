@@ -298,6 +298,7 @@ def get_stats(area: str | None = None, days: int = Query(90, ge=7, le=3650),
 def sync_status(origin: str = Query(..., pattern=r"^[a-z0-9_-]{1,32}$"),
                 authorization: str | None = Header(None), conn: sqlite3.Connection = Conn):
     sync.check_token(authorization)
+    sync.contact(conn, origin)
     return sync.status(conn, origin)
 
 
@@ -314,6 +315,7 @@ def sync_handover(origin: str = Query(..., pattern=r"^[a-z0-9_-]{1,32}$"),
                   authorization: str | None = Header(None), conn: sqlite3.Connection = Conn):
     """Items and changes entered here for the sending copy `origin`, for it to collect."""
     sync.check_token(authorization)
+    sync.contact(conn, origin, protocol=handover.PROTOCOL_NEEDED)  # only 0.3.0+ senders ask
     return handover.pending(conn, origin)
 
 

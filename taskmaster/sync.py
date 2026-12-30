@@ -136,6 +136,20 @@ def status(conn, origin: str) -> dict:
     }
 
 
+def contact(conn, origin: str, protocol: int | None = None) -> None:
+    """Note that a sending copy got in touch (every sync cycle starts with GET /status, and
+    0.3.0+ senders then ask for hand-overs). A copy with no items yet still pushes nothing,
+    so this is what makes it known here: listed in Settings, and a target for new items."""
+    if origin == db.INSTANCE:
+        return
+    st = db.get_meta(conn, _state_key(origin), {})
+    st["last_contact_at"] = db.now()
+    if protocol and protocol > (st.get("protocol") or 1):
+        st["protocol"] = protocol
+    db.set_meta(conn, _state_key(origin), st)
+    conn.commit()
+
+
 def _bad(msg):
     raise items.Invalid(msg)
 
@@ -293,6 +307,7 @@ def receive(conn, payload: dict, sender_ip: str = "") -> dict:
                      (f"{origin}:%",))
 
     db.set_meta(conn, _state_key(origin), {
+        **db.get_meta(conn, _state_key(origin), {}),
         "share": shared,
         "last_event_id": last_ev, "last_deleted_id": last_del,
         "last_push_at": db.now(), "from": sender_ip,
@@ -445,4 +460,5 @@ def _received(conn, key) -> dict:
     st = db.get_meta(conn, key)
     v = st.get("version")
     return {**st, "origin": key.split(":", 1)[1],
-            "sender_older": not v or version_tuple(v) < version_tuple(__version__)}
+            # A copy that hasn't pushed yet hasn't reported its version.
+            "sender_older": (version_tuple(v) < version_tuple(__version__)) if v else bool(st.get("last_push_at"))}
