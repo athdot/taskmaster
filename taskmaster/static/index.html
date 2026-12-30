@@ -27,24 +27,24 @@
 <dialog id="intake">
   <form id="intake-form" method="dialog">
     <h2>New item</h2>
-    <label>What is it?<input name="title" required autocomplete="off" placeholder="e.g. Update the monthly sales report"></label>
+    <label>Title<input name="title" required autocomplete="off" placeholder="e.g. Update the monthly sales report"></label>
     <div class="row">
       <label>Area<select name="area" required></select></label>
       <label>Size<select name="size"><option value="">–</option></select></label>
-      <label>Due<input name="due" type="date"></label>
+      <label>Due <span class="hint">optional</span><input name="due" type="date"></label>
     </div>
     <div class="row">
-      <label>Who asked<input name="requester" list="people" autocomplete="off" placeholder="me"></label>
-      <label>How it came in<select name="source"><option value="">–</option></select></label>
+      <label>Requester<input name="requester" list="people" autocomplete="off" placeholder="Name or team"></label>
+      <label>Source<select name="source"><option value="">–</option></select></label>
     </div>
-    <label>Notes<textarea name="note" rows="3" placeholder="What they asked for, in their words"></textarea></label>
+    <label>Notes<textarea name="note" rows="3" placeholder="The request as stated"></textarea></label>
     <label>Steps <span class="hint">one per line (optional)</span><textarea name="checklist" rows="2"></textarea></label>
-    <label class="check" id="start-row"><input type="checkbox" name="start"> I'm starting on it now (skip the inbox)</label>
+    <label class="check" id="start-row"><input type="checkbox" name="start"> Start now (skip the inbox)</label>
     <details id="past">
-      <summary>Already happened? Log past work</summary>
-      <p class="hint">For things you've already done or started. Stats count these dates as if you'd logged them live.</p>
-      <label>Came in on<input name="came_in" type="date"></label>
-      <div class="hint">What happened since, oldest first. It starts as on you; add "On me" first if it sat in the inbox.</div>
+      <summary>Log past work</summary>
+      <p class="hint">For work already completed or in progress. Statistics use these dates as if they had been recorded at the time.</p>
+      <label>Received on<input name="came_in" type="date"></label>
+      <div class="hint">Milestones since then, oldest first. The item starts as Active; add "Active" first if it was in the inbox before work started.</div>
       <div id="past-rows"></div>
       <button type="button" class="small" id="past-add">+ Milestone</button>
     </details>

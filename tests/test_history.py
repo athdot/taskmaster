@@ -48,8 +48,8 @@ def test_bad_history_is_refused_and_nothing_saved(client):
         ([{"at": ago(5), "status": "active"}], "already"),          # starts active
         ([{"at": ago(40), "status": "delivered"}], "before"),       # before it came in
         ([{"at": ago(-3), "status": "delivered"}], "future"),
-        ([{"at": ago(5), "status": "waiting"}], "who"),
-        ([{"at": ago(5), "status": "parked", "reason": "later"}], "look at it again"),
+        ([{"at": ago(5), "status": "waiting"}], "specify who"),
+        ([{"at": ago(5), "status": "parked", "reason": "later"}], "review date"),
         ([{"at": ago(5), "status": "bogus"}], "one of"),
     ]:
         r = client.post("/api/items", json={"title": "x", "area": "Work", "status": "active",

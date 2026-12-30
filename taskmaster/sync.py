@@ -59,10 +59,10 @@ def receives() -> bool:
 
 def check_token(header: str | None) -> None:
     if not receives():
-        raise NotConfigured("this copy doesn't receive syncs")
+        raise NotConfigured("This copy is not configured to receive syncs.")
     given = (header or "").removeprefix("Bearer ").strip()
     if not hmac.compare_digest(given.encode(), TOKEN.encode()):
-        raise Unauthorized("bad or missing token")
+        raise Unauthorized("Invalid or missing token.")
 
 
 # Receiving ---------------------------------------------------------------------------------
@@ -91,24 +91,24 @@ def _check_item(it: dict) -> dict:
     if not isinstance(out["id"], str) or not HEX.fullmatch(out["id"]):
         _bad("item id must be 32 hex characters")
     if out["status"] not in items.STATUSES:
-        _bad(f"bad status {out['status']!r}")
+        _bad(f"invalid status {out['status']!r}")
     if not isinstance(out["area"], str) or not out["area"].strip() or len(out["area"]) > 60:
-        _bad("bad area")
+        _bad("invalid area")
     if out["size"] not in ("", None, *items.SIZES):
-        _bad("bad size")
+        _bad("invalid size")
     out["size"] = out["size"] or ""
     for k in ("created_at", "updated_at"):
         if not isinstance(out[k], str) or not TS.fullmatch(out[k]):
-            _bad(f"bad {k}")
+            _bad(f"invalid {k}")
     for k in ("first_delivered_at", "delivered_at", "closed_at"):
         if out[k] is not None and (not isinstance(out[k], str) or not TS.fullmatch(out[k])):
-            _bad(f"bad {k}")
+            _bad(f"invalid {k}")
     for k in ("due", "park_until"):
         if out[k] is not None and (not isinstance(out[k], str) or not DAY.fullmatch(out[k])):
-            _bad(f"bad {k}")
+            _bad(f"invalid {k}")
     for k in ("reopen_count", "load_at_intake", "load_at_intake_area"):
         if not isinstance(out[k], int) or out[k] < 0:
-            _bad(f"bad {k}")
+            _bad(f"invalid {k}")
     return out
 
 
@@ -117,14 +117,14 @@ def _check_event(e: dict) -> dict:
     if not isinstance(out["id"], int) or out["id"] < 1:
         _bad("event id must be a positive integer")
     if not isinstance(out["item_id"], str) or not HEX.fullmatch(out["item_id"]):
-        _bad("bad event item_id")
+        _bad("invalid event item_id")
     if not isinstance(out["at"], str) or not TS.fullmatch(out["at"]):
-        _bad("bad event time")
+        _bad("invalid event time")
     if out["type"] not in EVENT_TYPES:
-        _bad(f"bad event type {out['type']!r}")
+        _bad(f"invalid event type {out['type']!r}")
     for k in ("from_status", "to_status"):
         if out[k] is not None and out[k] not in items.STATUSES:
-            _bad(f"bad {k}")
+            _bad(f"invalid {k}")
     return out
 
 
@@ -133,18 +133,18 @@ def receive(conn, payload: dict, sender_ip: str = "") -> dict:
     if not isinstance(origin, str) or not re.fullmatch(r"[a-z0-9_-]{1,32}", origin):
         _bad("origin must be the sender's instance name")
     if origin == db.INSTANCE:
-        _bad("a copy can't sync to itself")
+        _bad("A copy cannot sync to itself.")
     raw_items = payload.get("items") or []
     raw_events = payload.get("events") or []
     raw_deleted = payload.get("deleted") or []
     if len(raw_items) > 2 * BATCH or len(raw_events) > 2 * BATCH or len(raw_deleted) > 2 * BATCH:
-        _bad("too much in one push: send in batches")
+        _bad("Too many records in one push; send them in batches.")
     new_items = [_check_item(i) for i in raw_items]
     new_events = [_check_event(e) for e in raw_events]
     deleted = []
     for d in raw_deleted:
         if not isinstance(d.get("id"), int) or not HEX.fullmatch(str(d.get("item_id", ""))):
-            _bad("bad deleted entry")
+            _bad("invalid deleted entry")
         deleted.append(d)
 
     st = status(conn, origin)
@@ -218,7 +218,7 @@ def _call(method: str, path: str, body: dict | None = None) -> dict:
         detail = e.read()[:300].decode(errors="replace")
         raise RuntimeError(f"{e.code} from {SYNC_URL}{path}: {detail}") from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise RuntimeError(f"can't reach {SYNC_URL}: {getattr(e, 'reason', e)}") from None
+        raise RuntimeError(f"Cannot reach {SYNC_URL}: {getattr(e, 'reason', e)}") from None
 
 
 def outgoing(conn, after_event: int, after_deleted: int) -> dict:

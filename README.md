@@ -18,7 +18,7 @@ Each item is in exactly one state:
 | State | Meaning | Next step is with |
 | --- | --- | --- |
 | Inbox | Captured, not triaged yet | the owner (to triage) |
-| Active (shown as "On me") | Being worked on | the owner |
+| Active | Being worked on | the owner |
 | Waiting | Handed off to a named person | that person |
 | Parked | Set aside on purpose, with a reason and a review date | nobody until the review date |
 | Delivered | Handed over. Can be reopened; reopens are counted in the stats | – |
@@ -31,12 +31,12 @@ Each item is in exactly one state:
 - **Optional due dates.** An item's position in the ranking sets its priority, and nudges
   keep it from going stale. A due date adds "due soon" and "overdue" flags.
 - **Past work.** In the `+ New` form, *Already happened? Log past work* takes the date the
-  item came in, followed by dated milestones:
+  item was received, followed by dated milestones:
   - hand-offs, resumes and reopens
   - deliveries, parks and drops
   - notes
 
-  On an existing item, *+ Past milestone* adds one later, and *Came in* can be set to an
+  On an existing item, *+ Past milestone* adds one later, and *Received* can be set to an
   earlier date. Stats treat backdated entries the same as live ones, including the workload
   at intake. The history marks them "logged later".
 - **Ranking.** Drag the handle (⋮⋮) on the Now page. There is one order across all open
@@ -65,7 +65,7 @@ Each item is in exactly one state:
   It prints to PDF. *Mark as reported* starts the next report from that point.
 - **Stats:**
   - items delivered
-  - median turnaround (came in → first delivered)
+  - median turnaround (received → first delivered)
   - median active time
   - share of time spent waiting on others
   - reopen rate
@@ -129,7 +129,7 @@ receiving copy can still use the items for planning and stats. On the receiving 
 synced items:
 
 - are read-only, but can be ranked
-- are marked 🔒
+- are labelled "Synced"
 - can be hidden everywhere with one switch in Settings
 
 ```

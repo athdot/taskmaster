@@ -278,6 +278,15 @@ def health(conn: sqlite3.Connection = Conn):
 
 # UI ----------------------------------------------------------------------------------------
 
+@app.middleware("http")
+async def revalidate_static(request: Request, call_next):
+    """Browsers must check for a new app.js/style.css after an update (a 304 when unchanged)."""
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 

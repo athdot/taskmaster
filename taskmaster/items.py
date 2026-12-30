@@ -36,7 +36,7 @@ def _check_date(value, field):
     try:
         return date.fromisoformat(value).isoformat()
     except (TypeError, ValueError):
-        raise Invalid(f"{field} must be a date (YYYY-MM-DD)")
+        raise Invalid(f"{field.capitalize()} must be a date (YYYY-MM-DD).")
 
 
 def _past_ts(value, field) -> str:
@@ -51,10 +51,10 @@ def _past_ts(value, field) -> str:
             local = datetime.fromisoformat(value)
             local = local.replace(tzinfo=db.TZ) if local.tzinfo is None else local
     except (TypeError, ValueError):
-        raise Invalid(f"{field} must be a date (YYYY-MM-DD) or date and time")
+        raise Invalid(f"{field.capitalize()} must be a date (YYYY-MM-DD) or a date and time.")
     ts = local.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     if ts > db.now():
-        raise Invalid(f"{field} can't be in the future")
+        raise Invalid(f"{field.capitalize()} cannot be in the future.")
     return ts
 
 
@@ -68,18 +68,18 @@ def _clean(fields: dict) -> dict:
         elif k == "nudge_days":
             v = int(v) if v not in (None, "") else None
             if v is not None and v < 1:
-                raise Invalid("nudge_days must be at least 1")
+                raise Invalid("The flag interval must be at least 1 day.")
         elif k == "size":
             v = v or ""
             if v and v not in SIZES:
-                raise Invalid(f"size must be one of {SIZES}")
+                raise Invalid(f"Size must be one of: {', '.join(SIZES)}.")
         else:
             v = (v or "").strip()
         out[k] = v
     if "title" in out and not out["title"]:
-        raise Invalid("title is required")
+        raise Invalid("A title is required.")
     if "area" in out and not out["area"]:
-        raise Invalid("area is required")
+        raise Invalid("An area is required.")
     return out
 
 
@@ -102,10 +102,10 @@ def open_load(conn, area=None) -> int:
 def create(conn: sqlite3.Connection, data: dict) -> dict:
     fields = _clean(data)
     if not fields.get("title") or not fields.get("area"):
-        raise Invalid("title and area are required")
+        raise Invalid("A title and an area are required.")
     status = data.get("status") or "inbox"
     if status not in ("inbox", "active"):
-        raise Invalid("a new item starts in inbox or active")
+        raise Invalid("A new item must start in the inbox or as active.")
     ts = db.now()
     came_in = _past_ts(data["came_in"], "came in") if data.get("came_in") else ts
     item = {
@@ -166,7 +166,7 @@ def _own(conn, item_id) -> sqlite3.Row:
     here (only their place in the ranking is local)."""
     row = _row(conn, item_id)
     if row["origin"] != db.INSTANCE:
-        raise Invalid(f"this item comes from the {row['origin']} copy: change it there")
+        raise Invalid(f"This item is synced from the {row['origin']} copy and is read-only here. Edit it in that copy.")
     return row
 
 
@@ -198,8 +198,8 @@ def update(conn, item_id, data: dict) -> dict:
                 "SELECT MIN(at) AS at FROM events WHERE item_id = ? AND type != 'created' "
                 "AND type != 'edit'", (item_id,)).fetchone()["at"]
             if first and ts > first:
-                raise Invalid("it can't have come in after its first milestone "
-                              f"({db.local_date(first).isoformat()})")
+                raise Invalid("The received date cannot be later than the first milestone "
+                              f"({db.local_date(first).isoformat()}).")
             fields["created_at"] = ts
     changed = {k: v for k, v in fields.items() if old.get(k) != v}
     if changed:
@@ -223,22 +223,22 @@ def set_status(conn, item_id, data: dict) -> dict:
     old = dict(_own(conn, item_id))
     new = data.get("status")
     if new not in STATUSES:
-        raise Invalid(f"status must be one of {STATUSES}")
+        raise Invalid(f"Status must be one of: {', '.join(STATUSES)}.")
     reason = (data.get("reason") or "").strip()
     waiting_on = (data.get("waiting_on") or "").strip()
     park_until = _check_date(data.get("park_until"), "park_until")
     frm = old["status"]
     if new == frm and not (new == "waiting" and waiting_on and waiting_on != old["waiting_on"]):
-        raise Invalid(f"already {new}")
+        raise Invalid(f"The item is already {new}.")
     if new == "waiting" and not waiting_on:
-        raise Invalid("say who you're waiting on")
+        raise Invalid("Specify who the item is waiting on.")
     if new == "parked":
         if not park_until or not reason:
-            raise Invalid("parking needs a reason and a date to look at it again")
+            raise Invalid("Parking requires a reason and a review date.")
         if park_until <= db.today().isoformat():
-            raise Invalid("the look-again date must be in the future")
+            raise Invalid("The review date must be in the future.")
     if new == "dropped" and not reason:
-        raise Invalid("say why it's dropped")
+        raise Invalid("Dropping requires a reason.")
 
     ts = db.now()
     upd = {"status": new, "updated_at": ts, "touched_at": ts}
@@ -311,35 +311,35 @@ def _add_history(conn, item_id, entries: list) -> None:
     created = conn.execute(
         "SELECT at FROM events WHERE item_id = ? AND type = 'created'", (item_id,)).fetchone()["at"]
     if len(entries) > 100:
-        raise Invalid("at most 100 milestones at a time")
+        raise Invalid("At most 100 milestones can be added at a time.")
     for n, e in enumerate(entries, 1):
         if not isinstance(e, dict):
-            raise Invalid("each milestone needs a date and what happened")
+            raise Invalid("Each milestone needs a date and a type.")
         kind = e.get("status")
         if kind not in MILESTONES:
-            raise Invalid(f"milestone {n}: what happened must be one of {', '.join(MILESTONES)}")
+            raise Invalid(f"Milestone {n}: the type must be one of: {', '.join(MILESTONES)}.")
         at = _past_ts(e.get("at"), f"milestone {n} date")
         if at < created:
-            raise Invalid(f"milestone {n} is before the item came in "
-                          f"({db.local_date(created).isoformat()})")
+            raise Invalid(f"Milestone {n} is dated before the item was received "
+                          f"({db.local_date(created).isoformat()}).")
         reason = (e.get("reason") or "").strip()
         meta = {"backdated": True}
         if kind == "note":
             if not reason:
-                raise Invalid(f"milestone {n}: the note is empty")
+                raise Invalid(f"Milestone {n}: the note is empty.")
             _event(conn, item_id, "note", detail=reason, at=at, meta=meta)
             continue
         if kind == "waiting":
             meta["waiting_on"] = (e.get("waiting_on") or "").strip()
             if not meta["waiting_on"]:
-                raise Invalid(f"milestone {n}: say who you handed it to")
+                raise Invalid(f"Milestone {n}: specify who the item was handed off to.")
         if kind == "parked":
             if not reason:
-                raise Invalid(f"milestone {n}: say why it was parked")
+                raise Invalid(f"Milestone {n}: parking requires a reason.")
             if e.get("park_until"):
                 meta["park_until"] = _check_date(e["park_until"], "park_until")
         if kind == "dropped" and not reason:
-            raise Invalid(f"milestone {n}: say why it was dropped")
+            raise Invalid(f"Milestone {n}: dropping requires a reason.")
         # from_status and reopened/status are filled in by the replay.
         _event(conn, item_id, "status", to_status=kind, detail=reason, meta=meta, at=at)
     _replay(conn, item_id)
@@ -360,11 +360,10 @@ def _replay(conn, item_id) -> None:
         day = db.local_date(e["at"]).isoformat()
         if e["type"] != "created":
             if prev is None:
-                raise Invalid(f"{day}: that's before the item came in")
+                raise Invalid(f"{day}: this is before the item was received.")
             if to == prev and not (to == "waiting" and meta.get("waiting_on")
                                    and meta["waiting_on"] != waiting_on):
-                label = "on you" if to == "active" else to
-                raise Invalid(f"{day}: it was already {label} then")
+                raise Invalid(f"{day}: the item was already {to} at that point.")
             type_ = "reopened" if prev == "delivered" and to in OPEN else "status"
             reopens += type_ == "reopened"
             if (e["type"], e["from_status"]) != (type_, prev):
@@ -377,7 +376,7 @@ def _replay(conn, item_id) -> None:
             first_del, last_del = first_del or e["at"], e["at"]
         prev, last_change = to, e["at"]
     if prev == "parked" and not park[0]:
-        raise Invalid("it ends up parked: give a date to look at it again")
+        raise Invalid("The item ends up parked, so a review date is required.")
     upd = {
         "status": prev,
         "waiting_on": waiting_on,
@@ -403,7 +402,7 @@ def add_note(conn, item_id, text: str) -> dict:
     _own(conn, item_id)
     text = (text or "").strip()
     if not text:
-        raise Invalid("note is empty")
+        raise Invalid("The note is empty.")
     ts = db.now()
     _event(conn, item_id, "note", detail=text, at=ts)
     conn.execute("UPDATE items SET touched_at = ?, updated_at = ? WHERE id = ?", (ts, ts, item_id))
@@ -423,7 +422,7 @@ def move(conn, item_id, data: dict) -> dict:
     """Put an item between two neighbours (either may be missing: top or bottom)."""
     item = dict(_row(conn, item_id))
     if item["status"] not in RANKED:
-        raise Invalid("only active or waiting items are ranked")
+        raise Invalid("Only active or waiting items have a priority.")
     before = data.get("before_id")  # the item that should end up just above this one
     after = data.get("after_id")    # the item that should end up just below
     order = ranked(conn, visible=True)
@@ -433,7 +432,7 @@ def move(conn, item_id, data: dict) -> dict:
     lo = by_id[before]["rank"] if before in by_id else None
     hi = by_id[after]["rank"] if after in by_id else None
     if lo is None and hi is None:
-        raise Invalid("give before_id or after_id")
+        raise Invalid("Provide before_id or after_id.")
     if lo is None:
         new_rank = hi - 1
     elif hi is None:
@@ -468,7 +467,7 @@ def rank_reason(conn, item_id, reason: str) -> None:
         (item_id,),
     ).fetchone()
     if not row:
-        raise Invalid("no rank change to explain")
+        raise Invalid("There is no priority change to annotate.")
     conn.execute("UPDATE events SET detail = ? WHERE id = ?", ((reason or "").strip(), row["id"]))
     conn.commit()
 
@@ -486,7 +485,7 @@ def add_check(conn, item_id, text) -> dict:
     _own(conn, item_id)
     text = (text or "").strip()
     if not text:
-        raise Invalid("empty step")
+        raise Invalid("The step is empty.")
     pos = conn.execute(
         "SELECT COALESCE(MAX(position), 0) + 1 AS p FROM checklist WHERE item_id = ?", (item_id,)
     ).fetchone()["p"]

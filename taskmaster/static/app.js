@@ -3,7 +3,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const view = $("#view");
-// A view that finishes loading after you moved on must not draw over the new page.
+// A view that finishes loading after navigation must not draw over the new page.
 const gone = (h) => h !== location.hash;
 
 let S = null; // settings from the server
@@ -28,7 +28,7 @@ function esc(s) {
 }
 
 const STATUS_LABEL = {
-  inbox: "Inbox", active: "On me", waiting: "Waiting", parked: "Parked", delivered: "Delivered", dropped: "Dropped",
+  inbox: "Inbox", active: "Active", waiting: "Waiting", parked: "Parked", delivered: "Delivered", dropped: "Dropped",
 };
 
 function when(ts) {
@@ -45,10 +45,10 @@ function localDay(ts) { return new Date(ts).toLocaleDateString("en-CA"); } // YY
 function todayStr() { return new Date().toLocaleDateString("en-CA"); }
 // What can have happened to an item, for past milestones.
 const MILESTONE = [
-  ["delivered", "Delivered"], ["waiting", "Handed off to…"], ["active", "On me (started / ball's back / reopened)"],
+  ["delivered", "Delivered"], ["waiting", "Handed off"], ["active", "Active (started, resumed or reopened)"],
   ["parked", "Parked"], ["dropped", "Dropped"], ["note", "Note"],
 ];
-const MILESTONE_HINT = { waiting: "Who has it", note: "The note", parked: "Why it was set aside", dropped: "Why it was dropped" };
+const MILESTONE_HINT = { waiting: "Handed off to", note: "Note", parked: "Reason for parking", dropped: "Reason for dropping" };
 function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
 function dayStr(iso) {
   if (!iso) return "";
@@ -127,26 +127,26 @@ function ask(title, fields, okLabel = "OK") {
 async function changeStatus(item, status) {
   let body = { status };
   if (status === "waiting") {
-    const r = await ask(`Hand off: who has the ball?`, [
+    const r = await ask("Hand off", [
       { name: "waiting_on", label: "Waiting on", required: true, list: "people", value: item.requester || "" },
-      { name: "reason", label: "What are you waiting for? (optional)", type: "textarea" },
+      { name: "reason", label: "Expected deliverable (optional)", type: "textarea" },
     ], "Hand off");
     if (!r) return null;
     body = { ...body, ...r };
   } else if (status === "parked") {
-    const r = await ask("Park it (on purpose)", [
-      { name: "reason", label: "Why is it being set aside?", type: "textarea", required: true },
+    const r = await ask("Park item", [
+      { name: "reason", label: "Reason for parking", type: "textarea", required: true },
       { type: "choices", target: "park_until", options: [[plusDays(7), "1 week"], [plusDays(14), "2 weeks"], [plusDays(30), "1 month"], [plusDays(90), "3 months"]] },
-      { name: "park_until", label: "Look at it again on", type: "date", required: true, value: plusDays(14) },
+      { name: "park_until", label: "Review date", type: "date", required: true, value: plusDays(14) },
     ], "Park");
     if (!r) return null;
     body = { ...body, ...r };
   } else if (status === "dropped") {
-    const r = await ask("Drop it", [{ name: "reason", label: "Why are you dropping it?", type: "textarea", required: true }], "Drop");
+    const r = await ask("Drop item", [{ name: "reason", label: "Reason for dropping", type: "textarea", required: true }], "Drop");
     if (!r) return null;
     body = { ...body, ...r };
   } else if (item.status === "delivered") {
-    const r = await ask("Reopen", [{ name: "reason", label: "What came back? (optional)", type: "textarea" }], "Reopen");
+    const r = await ask("Reopen item", [{ name: "reason", label: "Reason for reopening (optional)", type: "textarea" }], "Reopen");
     if (!r) return null;
     body = { ...body, ...r };
   }
@@ -160,13 +160,13 @@ async function changeStatus(item, status) {
 function actionsFor(item) {
   const a = [];
   const s = item.status;
-  if (s === "inbox" || s === "parked" || s === "waiting") a.push(["active", s === "waiting" ? "Ball's back" : "Start"]);
+  if (s === "inbox" || s === "parked" || s === "waiting") a.push(["active", s === "waiting" ? "Resume" : "Start"]);
   if (s === "active" || s === "inbox") a.push(["waiting", "Hand off…"]);
-  if (s === "waiting") a.push(["waiting", "Waiting on someone else…"]);
-  if (s === "active" || s === "waiting") a.push(["delivered", "Delivered"]);
+  if (s === "waiting") a.push(["waiting", "Reassign…"]);
+  if (s === "active" || s === "waiting") a.push(["delivered", "Mark delivered"]);
   if (s !== "parked" && s !== "delivered" && s !== "dropped") a.push(["parked", "Park…"]);
   if (s === "delivered") a.push(["active", "Reopen"]);
-  if (s === "dropped") a.push(["inbox", "Back to inbox"]);
+  if (s === "dropped") a.push(["inbox", "Return to inbox"]);
   if (s !== "dropped" && s !== "delivered") a.push(["dropped", "Drop…"]);
   return a;
 }
@@ -176,26 +176,26 @@ function actionsFor(item) {
 function card(it, { drag = false, quick = true } = {}) {
   const sub = [];
   if (!area) sub.push(areaTag(it.area));
-  if (it.status === "waiting") sub.push(`<span>⏳ ${esc(it.waiting_on || "someone")} · ${plural(it.waiting_days ?? 0, "day")}</span>`);
-  if (it.requester) sub.push(`<span>from ${esc(it.requester)}</span>`);
+  if (it.status === "waiting") sub.push(`<span>waiting on ${esc(it.waiting_on || "others")} · ${plural(it.waiting_days ?? 0, "day")}</span>`);
+  if (it.requester) sub.push(`<span>requested by ${esc(it.requester)}</span>`);
   if (it.size) sub.push(`<span>${esc(it.size)}</span>`);
   if (it.due) {
     const n = daysUntil(it.due);
     const txt = n < 0 ? `overdue ${-n}d` : n === 0 ? "due today" : `due ${dayStr(it.due)}`;
     sub.push(`<span class="${n <= 1 ? "flag due" : ""}">${txt}</span>`);
   }
-  if (it.status === "parked") sub.push(`<span>back ${dayStr(it.park_until)}</span>`);
+  if (it.status === "parked") sub.push(`<span>review ${dayStr(it.park_until)}</span>`);
   if (it.steps?.total) sub.push(`<span>${it.steps.done}/${it.steps.total} steps</span>`);
-  if (it.stale) sub.push(`<span class="flag stale">${it.status === "waiting" ? "follow up" : "no update"} ${it.idle_days}d</span>`);
+  if (it.stale) sub.push(`<span class="flag stale">${it.status === "waiting" ? "follow-up due" : "no update"} ${it.idle_days}d</span>`);
   else if (["active", "waiting", "inbox"].includes(it.status)) sub.push(`<span>updated ${it.idle_days === 0 ? "today" : it.idle_days + "d ago"}</span>`);
   if (it.reopen_count) sub.push(`<span>reopened ×${it.reopen_count}</span>`);
   const note = it.last_note ? `<div class="note">“${esc(it.last_note.detail.slice(0, 140))}${it.last_note.detail.length > 140 ? "…" : ""}”</div>` : "";
   const synced = it.origin !== S.instance;
-  if (synced) sub.unshift(`<span title="Synced from the ${esc(it.origin)} copy">🔒 ${esc(it.origin)} copy</span>`);
+  if (synced) sub.unshift(`<span class="synced" title="Synced from the ${esc(it.origin)} copy (read-only)">Synced: ${esc(it.origin)}</span>`);
   let q = "";
   if (quick && !synced) {
     if (it.status === "inbox") q = `<button class="small" data-act="active" title="Start">Start</button>`;
-    else if (it.status === "waiting") q = `<button class="small" data-act="active" title="They got back to you">Back</button>`;
+    else if (it.status === "waiting") q = `<button class="small" data-act="active" title="Response received: resume work">Resume</button>`;
     else if (it.status === "active") q = `<button class="small" data-act="note" title="Add a note">Note</button>`;
     else if (it.status === "parked") q = `<button class="small" data-act="active">Resume</button>`;
   }
@@ -215,9 +215,9 @@ function wireCards(root, items, refresh) {
       e.preventDefault();
       const it = byId[b.closest(".card").dataset.id];
       if (b.dataset.act === "note") {
-        const r = await ask(`Note on “${it.title}”`, [{ name: "text", label: "Where it stands", type: "textarea", required: true }], "Save");
+        const r = await ask(`Note on “${it.title}”`, [{ name: "text", label: "Current status", type: "textarea", required: true }], "Save");
         if (!r) return;
-        try { await api("POST", `/api/items/${it.id}/notes`, r); toast("Noted"); } catch (err) { return fail(err); }
+        try { await api("POST", `/api/items/${it.id}/notes`, r); toast("Note saved"); } catch (err) { return fail(err); }
       } else if (!(await changeStatus(it, b.dataset.act))) return;
       refresh();
     };
@@ -274,7 +274,7 @@ function enableDrag(list, refresh) {
 }
 
 function askRankReason(id) {
-  const t = toast(`Moved. Why? <input id="why" placeholder="optional, shows in the sync report"><button id="why-ok">Save</button><button id="why-x" aria-label="Dismiss">✕</button>`, { keep: true });
+  const t = toast(`Priority changed. Reason: <input id="why" placeholder="optional; shown in the sync report"><button id="why-ok">Save</button><button id="why-x" aria-label="Dismiss">✕</button>`, { keep: true });
   const input = $("#why", t);
   const save = async () => {
     const reason = input.value.trim();
@@ -297,9 +297,9 @@ async function viewNow() {
   const b = await api("GET", "/api/board" + q());
   if (gone(h0)) return;
   const alerts = [];
-  if (b.parked_back.length) alerts.push(`<div class="alert">↩ ${plural(b.parked_back.length, "parked item")} came back today: ${b.parked_back.map((i) => `<a href="#/item/${i.id}">${esc(i.title)}</a>`).join(", ")}. Decide: resume, park again, or drop.</div>`);
+  if (b.parked_back.length) alerts.push(`<div class="alert">${plural(b.parked_back.length, "parked item")} reached their review date: ${b.parked_back.map((i) => `<a href="#/item/${i.id}">${esc(i.title)}</a>`).join(", ")}. Resume, park again, or drop.</div>`);
   const stale = [...b.active, ...b.waiting].filter((i) => i.stale);
-  if (stale.length) alerts.push(`<div class="alert">${plural(stale.length, "item")} without an update for a while. <a href="#/review">Review</a></div>`);
+  if (stale.length) alerts.push(`<div class="alert">${plural(stale.length, "item")} overdue for an update. <a href="#/review">Review</a></div>`);
   const overdue = b.due_soon.filter((i) => daysUntil(i.due) < 0);
   if (overdue.length) alerts.push(`<div class="alert">${plural(overdue.length, "item")} past due: ${overdue.map((i) => `<a href="#/item/${i.id}">${esc(i.title)}</a>`).join(", ")}</div>`);
 
@@ -307,16 +307,16 @@ async function viewNow() {
     <div class="alerts">${alerts.join("")}</div>
     <div class="board">
       <section class="col">
-        <h2>On me <span class="muted">${b.active.length} · drag ⋮⋮ to rank</span></h2>
-        <ul class="list" id="active-list">${b.active.map((i) => card(i, { drag: true })).join("") || `<li class="empty">Nothing on you. Start something from the inbox.</li>`}</ul>
+        <h2>Active <span class="muted">${b.active.length} · drag ⋮⋮ to set priority</span></h2>
+        <ul class="list" id="active-list">${b.active.map((i) => card(i, { drag: true })).join("") || `<li class="empty">No active items. Start one from the inbox.</li>`}</ul>
       </section>
       <section class="col">
         <h2>Waiting on others <span class="muted">${b.waiting.length}</span></h2>
-        <ul class="list">${b.waiting.map((i) => card(i)).join("") || `<li class="empty">No one has your ball.</li>`}</ul>
+        <ul class="list">${b.waiting.map((i) => card(i)).join("") || `<li class="empty">No items waiting on others.</li>`}</ul>
       </section>
       <section class="col">
-        <h2>Inbox <span class="muted">${b.inbox.length} to sort</span></h2>
-        <ul class="list">${b.inbox.map((i) => card(i)).join("") || `<li class="empty">Inbox zero. New requests land here (press N).</li>`}</ul>
+        <h2>Inbox <span class="muted">${b.inbox.length} to triage</span></h2>
+        <ul class="list">${b.inbox.map((i) => card(i)).join("") || `<li class="empty">The inbox is empty. New requests appear here (press N to add one).</li>`}</ul>
       </section>
     </div>`;
   const all = [...b.active, ...b.waiting, ...b.inbox, ...b.parked_back];
@@ -327,7 +327,7 @@ async function viewNow() {
 async function viewItem(id) {
   let it;
   const h0 = location.hash;
-  try { it = await api("GET", `/api/items/${id}`); } catch (e) { view.innerHTML = `<p>Not found. <a href="#/">Back</a></p>`; return; }
+  try { it = await api("GET", `/api/items/${id}`); } catch (e) { view.innerHTML = `<p>Item not found. <a href="#/">Back</a></p>`; return; }
   if (gone(h0)) return;
   const m = it.metrics;
   const ev = it.events.map((e) => `<li><div class="when">${e.meta?.backdated ? dayStr(localDay(e.at)) : when(e.at)}</div><div class="what">${eventText(e)}${e.meta?.backdated ? ` <span class="muted">· logged later</span>` : ""}</div></li>`).join("");
@@ -338,17 +338,17 @@ async function viewItem(id) {
       <p class="no-print"><a href="javascript:history.back()">← Back</a></p>
       <div class="item-head"><h1>${esc(it.title)}</h1>
         <span class="status-pill s-${it.status}">${STATUS_LABEL[it.status]}${it.position ? " · #" + it.position : ""}</span></div>
-      <div class="alert" style="margin-bottom:1rem">🔒 From the <b>${esc(it.origin)}</b> copy. Only the outline is synced (area, status, size, dates), never the title or notes. Change it there. You can still drag it in your ranking here.</div>
+      <div class="alert" style="margin-bottom:1rem">Synced from the <b>${esc(it.origin)}</b> copy. Only the outline is synced (area, status, size, dates), never the title or notes. Edit it in that copy; its priority can still be set here.</div>
       <div class="grid2">
         <div class="panel"><h3>History</h3><ul class="timeline">${ev}</ul></div>
-        <div class="panel"><h3>Numbers</h3><dl class="kv">
+        <div class="panel"><h3>Metrics</h3><dl class="kv">
           <dt>Area</dt><dd>${areaTag(it.area)}</dd>
           ${it.size ? `<dt>Size</dt><dd>${esc(it.size)}</dd>` : ""}
           ${it.due ? `<dt>Due</dt><dd>${dayStr(it.due)}</dd>` : ""}
           ${it.park_until ? `<dt>Parked until</dt><dd>${dayStr(it.park_until)}</dd>` : ""}
-          <dt>Came in</dt><dd>${when(it.created_at)}</dd>
+          <dt>Received</dt><dd>${when(it.created_at)}</dd>
           ${it.first_delivered_at ? `<dt>First delivered</dt><dd>${when(it.first_delivered_at)} (${fmtDays(m.turnaround_days)})</dd>` : ""}
-          <dt>Time on me</dt><dd>${fmtDays(m.on_me_days)}</dd>
+          <dt>Active time</dt><dd>${fmtDays(m.on_me_days)}</dd>
           <dt>Waiting on others</dt><dd>${fmtDays(m.waiting_days)}</dd>
           <dt>Reopened</dt><dd>${it.reopen_count}×</dd>
         </dl></div>
@@ -367,7 +367,7 @@ async function viewItem(id) {
       <div>
         <div class="panel">
           <h3>Add a note</h3>
-          <form id="note-form"><textarea name="text" rows="3" placeholder="Where it stands: committed part of it, blocked on…, sent v1…" required></textarea>
+          <form id="note-form"><textarea name="text" rows="3" placeholder="Current status, e.g. first draft sent, blocked on data access" required></textarea>
           <div class="actions"><button class="primary">Save note</button></div></form>
         </div>
         <div class="panel">
@@ -387,32 +387,32 @@ async function viewItem(id) {
               <label>Size<select name="size"><option value="">–</option>${opt(S.sizes, it.size)}</select></label>
             </div>
             <div class="row">
-              <label>Who asked<input name="requester" value="${esc(it.requester)}" list="people"></label>
-              <label>Came in by<select name="source"><option value="">–</option>${opt(S.sources, it.source)}</select></label>
+              <label>Requester<input name="requester" value="${esc(it.requester)}" list="people"></label>
+              <label>Source<select name="source"><option value="">–</option>${opt(S.sources, it.source)}</select></label>
             </div>
             <div class="row">
-              <label>Came in<input type="date" name="came_in" value="${localDay(it.created_at)}" max="${todayStr()}"></label>
+              <label>Received<input type="date" name="came_in" value="${localDay(it.created_at)}" max="${todayStr()}"></label>
               <label>Due <span class="hint">optional</span><input type="date" name="due" value="${it.due || ""}"></label>
             </div>
             <div class="row">
-              <label>Nudge after (days)<input type="number" min="1" name="nudge_days" value="${it.nudge_days || ""}" placeholder="${it.nudge_after ?? ""} (default)"></label>
+              <label>Flag after (days without update)<input type="number" min="1" name="nudge_days" value="${it.nudge_days || ""}" placeholder="${it.nudge_after ?? ""} (default)"></label>
             </div>
             <div class="actions"><button class="primary">Save</button></div>
           </form>
         </div>
         <div class="panel">
-          <h3>Numbers</h3>
+          <h3>Metrics</h3>
           <dl class="kv">
-            <dt>Came in</dt><dd>${when(it.created_at)}${it.load_at_intake ? ` · ${it.load_at_intake} other items open` : ""}</dd>
+            <dt>Received</dt><dd>${when(it.created_at)}${it.load_at_intake ? ` · ${it.load_at_intake} other items open` : ""}</dd>
             ${it.first_delivered_at ? `<dt>First delivered</dt><dd>${when(it.first_delivered_at)} (${fmtDays(m.turnaround_days)})</dd>` : ""}
-            <dt>Time on me</dt><dd>${fmtDays(m.on_me_days)}</dd>
+            <dt>Active time</dt><dd>${fmtDays(m.on_me_days)}</dd>
             <dt>Waiting on others</dt><dd>${fmtDays(m.waiting_days)}</dd>
             ${m.parked_days ? `<dt>Parked</dt><dd>${fmtDays(m.parked_days)}</dd>` : ""}
             <dt>Reopened</dt><dd>${it.reopen_count}×</dd>
             <dt>Last update</dt><dd>${it.idle_days === 0 ? "today" : it.idle_days + " days ago"}</dd>
           </dl>
         </div>
-        <p class="no-print"><button class="link danger" id="del">Delete this item</button> <span class="muted">(Drop keeps it in your stats; delete removes it.)</span></p>
+        <p class="no-print"><button class="link danger" id="del">Delete this item</button> <span class="muted">(Dropping keeps the item in the statistics; deleting removes it.)</span></p>
       </div>
     </div>`;
 
@@ -443,19 +443,19 @@ async function viewItem(id) {
   };
   $("#past-ms").onclick = async () => {
     const r = await ask("Add a past milestone", [
-      { name: "status", label: "What happened", type: "select", options: MILESTONE, value: "delivered" },
-      { name: "date", label: "On", type: "date", required: true, value: todayStr(), max: todayStr() },
-      { name: "time", label: "At (optional)", type: "time" },
+      { name: "status", label: "Milestone", type: "select", options: MILESTONE, value: "delivered" },
+      { name: "date", label: "Date", type: "date", required: true, value: todayStr(), max: todayStr() },
+      { name: "time", label: "Time (optional)", type: "time" },
       { name: "waiting_on", label: "Handed to", list: "people", when: "status=waiting" },
-      { name: "reason", label: "Why / what (optional for most)", type: "textarea" },
-      { name: "park_until", label: "Look at it again on (if it's still parked)", type: "date", when: "status=parked" },
+      { name: "reason", label: "Details or reason (required for notes, parking and dropping)", type: "textarea" },
+      { name: "park_until", label: "Review date (if the item is still parked)", type: "date", when: "status=parked" },
     ], "Add");
     if (!r) return;
     const body = { status: r.status, at: r.time ? `${r.date}T${r.time}` : r.date, waiting_on: r.waiting_on, reason: r.reason, park_until: r.park_until || null };
     await api("POST", `/api/items/${id}/milestones`, body).then(() => { toast("Milestone added"); reload(); }, fail);
   };
   $("#del").onclick = async () => {
-    if (!confirm(`Delete “${it.title}” and its history? This can't be undone. (Drop keeps it in your stats.)`)) return;
+    if (!confirm(`Delete “${it.title}” and its history? This cannot be undone. (Dropping keeps the item in the statistics.)`)) return;
     await api("DELETE", `/api/items/${id}`).then(() => { toast("Deleted"); location.hash = "#/"; }, fail);
   };
 }
@@ -463,17 +463,17 @@ async function viewItem(id) {
 function eventText(e) {
   const d = e.detail ? `: ${esc(e.detail)}` : "";
   switch (e.type) {
-    case "created": return `<b>Came in</b> (${STATUS_LABEL[e.to_status]})${e.meta?.load ? `, ${e.meta.load} other items open` : ""}`;
-    case "note": return e.detail ? `📝 ${esc(e.detail)}` : "📝 Note added";
+    case "created": return `<b>Received</b> (${STATUS_LABEL[e.to_status]})${e.meta?.load ? `, ${e.meta.load} other items open` : ""}`;
+    case "note": return e.detail ? `<b>Note:</b> ${esc(e.detail)}` : "<b>Note added</b>";
     case "step": return e.detail ? `✓ Step done: ${esc(e.detail)}` : "✓ Step done";
-    case "rank": return e.meta.from ? `<b>Re-ranked</b> #${e.meta.from} → #${e.meta.to}${d}` : `<b>Re-ranked</b>${d}`;
+    case "rank": return e.meta.from ? `<b>Priority changed</b> #${e.meta.from} → #${e.meta.to}${d}` : `<b>Priority changed</b>${d}`;
     case "reopened": return `<b>Reopened</b>${d}`;
     case "edit": if (!Object.keys(e.meta).length) return "Edited";
       return `Edited ${Object.keys(e.meta).map((k) => `${k}${k === "description" ? "" : ` → “${esc(e.meta[k].to ?? "")}”`}`).join(", ")}`;
     case "status":
       if (e.to_status === "waiting") return `<b>Handed off</b>${e.meta.waiting_on ? " to " + esc(e.meta.waiting_on) : ""}${d}`;
       if (e.to_status === "parked") return `<b>Parked</b>${e.meta.park_until ? " until " + dayStr(e.meta.park_until) : ""}${d}`;
-      if (e.from_status === "waiting" && e.to_status === "active") return `<b>Ball's back</b>${d}`;
+      if (e.from_status === "waiting" && e.to_status === "active") return `<b>Resumed</b>${d}`;
       return `<b>${STATUS_LABEL[e.to_status]}</b>${d}`;
     default: return esc(e.type) + d;
   }
@@ -486,18 +486,18 @@ async function viewReview() {
   const section = (title, hint, rows) => rows.length ? `<section class="panel"><h2>${title} <span class="muted">${rows.length}</span></h2><p class="muted">${hint}</p><ul class="list">${rows.map((i) => card(i)).join("")}</ul></section>` : "";
   view.innerHTML = `
     <h1>Weekly review</h1>
-    <p class="muted">${r.last_review_at ? `Last review ${when(r.last_review_at)}.` : "First review."} Go through each section and make a decision on every item.</p>
-    ${section("Came back from parking", "Resume it, park it again with a new date, or drop it.", r.parked_back)}
-    ${section("Inbox", "Start, hand off, park or drop each one.", r.inbox)}
-    ${section("Gone quiet", "On you with no note in a while. Add a note, re-rank, or park it.", r.stale)}
-    ${section("Follow up", "Waiting a while. Nudge them, or take the ball back.", r.follow_up)}
+    <p class="muted">${r.last_review_at ? `Last review ${when(r.last_review_at)}.` : "First review."} Each section lists items that need a decision.</p>
+    ${section("Parked items due for review", "Resume, park again with a new review date, or drop.", r.parked_back)}
+    ${section("Inbox", "Start, hand off, park or drop each item.", r.inbox)}
+    ${section("Overdue for an update", "Active items without a recent note. Add a note, change the priority, or park.", r.stale)}
+    ${section("Follow-up due", "Waiting longer than the set limit. Follow up, or resume the item.", r.follow_up)}
     ${section("Due in the next 7 days", "", r.due_soon)}
-    ${section("Delivered since last review", "Done. 🎉", r.delivered)}
-    ${section("Parked for later", "For the record: set aside on purpose.", r.parked_later)}
-    ${[r.parked_back, r.inbox, r.stale, r.follow_up, r.due_soon].every((x) => !x.length) ? `<p class="panel">Nothing needs a decision. 👌</p>` : ""}
+    ${section("Delivered since last review", "", r.delivered)}
+    ${section("Parked", "Set aside deliberately, each with a review date.", r.parked_later)}
+    ${[r.parked_back, r.inbox, r.stale, r.follow_up, r.due_soon].every((x) => !x.length) ? `<p class="panel">No items need a decision.</p>` : ""}
     <p><button class="primary" id="reviewed">Mark review done</button></p>`;
   wireCards(view, [...r.parked_back, ...r.inbox, ...r.stale, ...r.follow_up, ...r.due_soon, ...r.parked_later, ...r.delivered], viewReview);
-  $("#reviewed").onclick = () => api("POST", "/api/review/done").then(() => { toast("Review done"); viewReview(); }, fail);
+  $("#reviewed").onclick = () => api("POST", "/api/review/done").then(() => { toast("Review marked as done"); viewReview(); }, fail);
 }
 
 async function viewReport(params) {
@@ -510,13 +510,13 @@ async function viewReport(params) {
   const r = await api("GET", "/api/report?" + qs);
   if (gone(h0)) return;
   const prog = (it) => (r.progress[it.id] || []).map((p) => `<div class="sub">· ${esc(p.detail)}</div>`).join("");
-  const li = (it, extra = "") => `<li><a href="#/item/${it.id}">${esc(it.title)}</a>${it.requester ? ` <span class="sub">for ${esc(it.requester)}</span>` : ""}${extra}${prog(it)}</li>`;
+  const li = (it, extra = "") => `<li><a href="#/item/${it.id}">${esc(it.title)}</a>${it.requester ? ` <span class="sub">requested by ${esc(it.requester)}</span>` : ""}${extra}${prog(it)}</li>`;
   const list = (rows, f = li) => rows.length ? `<ul>${rows.map((x) => f(x)).join("")}</ul>` : `<p class="muted">None.</p>`;
   const decision = (d) => {
     const why = d.detail ? ` — ${esc(d.detail)}` : "";
     if (d.type === "rank") return `<li>${d.meta.to < d.meta.from ? "⬆" : "⬇"} <b>${esc(d.title)}</b> #${d.meta.from} → #${d.meta.to}${why}</li>`;
     if (d.type === "reopened") return `<li>↺ <b>${esc(d.title)}</b> reopened${why}</li>`;
-    if (d.to_status === "parked") return `<li>⏸ <b>${esc(d.title)}</b> parked until ${dayStr(d.meta.park_until)}${why}</li>`;
+    if (d.to_status === "parked") return `<li>‖ <b>${esc(d.title)}</b> parked until ${dayStr(d.meta.park_until)}${why}</li>`;
     return `<li>✕ <b>${esc(d.title)}</b> dropped${why}</li>`;
   };
   view.innerHTML = `
@@ -527,7 +527,7 @@ async function viewReport(params) {
       <button class="primary" id="r-done" title="Next report starts from now">Mark as reported</button>
     </div>
     <article class="report panel">
-      <h1>${esc(rArea || "Everything")}: update</h1>
+      <h1>${esc(rArea || "All areas")}: status update</h1>
       <p class="muted">Since ${when(r.since)}${r.last_report_at ? "" : ""} · prepared ${new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p>
       <section><h2>Delivered (${r.delivered.length})</h2>${list(r.delivered)}</section>
       <section><h2>In progress, in priority order (${r.active.length})</h2>${r.active.length ? `<ol>${r.active.map((it) => li(it, it.due ? ` <span class="sub">due ${dayStr(it.due)}</span>` : "")).join("")}</ol>` : `<p class="muted">None.</p>`}</section>
@@ -535,7 +535,7 @@ async function viewReport(params) {
       ${r.decisions.length ? `<section><h2>Priority decisions</h2><ul>${r.decisions.map(decision).join("")}</ul></section>` : ""}
       <section><h2>New requests (${r.new.length})</h2>${list(r.new, (it) => li(it, ` <span class="sub">${STATUS_LABEL[it.status].toLowerCase()}</span>`))}</section>
       ${r.inbox.length ? `<section><h2>Not started yet (${r.inbox.length})</h2>${list(r.inbox)}</section>` : ""}
-      ${r.parked.length ? `<section><h2>Parked (${r.parked.length})</h2>${list(r.parked, (it) => li(it, ` <span class="sub">— ${esc(it.park_reason)}; back ${dayStr(it.park_until)}</span>`))}</section>` : ""}
+      ${r.parked.length ? `<section><h2>Parked (${r.parked.length})</h2>${list(r.parked, (it) => li(it, ` <span class="sub">— ${esc(it.park_reason)}; review ${dayStr(it.park_until)}</span>`))}</section>` : ""}
     </article>`;
   const go = () => {
     const p = new URLSearchParams({ area: $("#r-area").value, since: $("#r-since").value });
@@ -610,42 +610,42 @@ async function viewStats(params) {
   if (gone(h0)) return;
   const sm = s.summary;
   const tile = (v, l) => `<div class="tile"><div class="v">${v}</div><div class="l">${l}</div></div>`;
-  const table = (rows, label) => rows.length ? `<div class="table-wrap"><table><thead><tr><th>${label}</th><th class="num">Delivered</th><th class="num">Median turnaround</th><th class="num">On me</th><th class="num">Waiting</th><th class="num">Reopened</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.key ?? r.bucket)}${r.range ? ` <span class="muted">(${r.range})</span>` : ""}</td><td class="num">${r.n}</td><td class="num">${fmtDays(r.median_turnaround)}</td><td class="num">${fmtDays(r.median_on_me)}</td><td class="num">${fmtDays(r.median_waiting)}</td><td class="num">${r.reopened}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing delivered yet.</p>`;
+  const table = (rows, label) => rows.length ? `<div class="table-wrap"><table><thead><tr><th>${label}</th><th class="num">Delivered</th><th class="num">Median turnaround</th><th class="num">Active</th><th class="num">Waiting</th><th class="num">Reopened</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.key ?? r.bucket)}${r.range ? ` <span class="muted">(${r.range})</span>` : ""}</td><td class="num">${r.n}</td><td class="num">${fmtDays(r.median_turnaround)}</td><td class="num">${fmtDays(r.median_on_me)}</td><td class="num">${fmtDays(r.median_waiting)}</td><td class="num">${r.reopened}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No items delivered yet.</p>`;
   const weekCats = s.weekly.map((w) => ({ label: dayStr(w.week).replace(/^\w+, /, ""), tip: "Week of " + dayStr(w.week) }));
   const load = s.by_load.filter((b) => b.n);
   view.innerHTML = `
     <div class="filters">
-      <label>Window<select id="s-days">${[["30", "30 days"], ["90", "90 days"], ["180", "6 months"], ["365", "1 year"], ["3650", "All time"]].map(([v, l]) => `<option value="${v}" ${v === days ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <span class="muted">${area ? esc(area) : "All areas"} · delivered since ${dayStr(s.since)} · turnaround = came in → first delivered</span>
+      <label>Period<select id="s-days">${[["30", "30 days"], ["90", "90 days"], ["180", "6 months"], ["365", "1 year"], ["3650", "All time"]].map(([v, l]) => `<option value="${v}" ${v === days ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <span class="muted">${area ? esc(area) : "All areas"} · delivered since ${dayStr(s.since)} · turnaround = received → first delivered</span>
     </div>
     <div class="tiles">
       ${tile(sm.n, "delivered")}
       ${tile(fmtDays(sm.median_turnaround), "median turnaround")}
-      ${tile(fmtDays(sm.median_on_me), "median time on me")}
-      ${tile(s.share_waiting == null ? "–" : Math.round(s.share_waiting * 100) + "%", "of the time was waiting on others")}
+      ${tile(fmtDays(sm.median_on_me), "median active time")}
+      ${tile(s.share_waiting == null ? "–" : Math.round(s.share_waiting * 100) + "%", "of time spent waiting on others")}
       ${tile(sm.n ? Math.round((sm.reopened / sm.n) * 100) + "%" : "–", "reopened")}
-      ${tile(s.now.open, `open now (${s.now.on_me} on me, ${s.now.waiting} waiting)`)}
+      ${tile(s.now.open, `open now (${s.now.on_me} active or inbox, ${s.now.waiting} waiting)`)}
     </div>
     <div class="grid2">
-      <section class="panel"><h2>Coming in vs going out, per week</h2>
-        ${barChart(weekCats, [{ name: "Came in", color: "var(--series-1)", values: s.weekly.map((w) => w.in) }, { name: "Delivered", color: "var(--series-2)", values: s.weekly.map((w) => w.out) }], { fmt: (v) => Math.round(v * 10) / 10 })}
-        <details><summary class="muted">Table</summary><table><thead><tr><th>Week of</th><th class="num">Came in</th><th class="num">Delivered</th></tr></thead><tbody>${s.weekly.map((w) => `<tr><td>${dayStr(w.week)}</td><td class="num">${w.in}</td><td class="num">${w.out}</td></tr>`).join("")}</tbody></table></details>
+      <section class="panel"><h2>Received vs delivered, per week</h2>
+        ${barChart(weekCats, [{ name: "Received", color: "var(--series-1)", values: s.weekly.map((w) => w.in) }, { name: "Delivered", color: "var(--series-2)", values: s.weekly.map((w) => w.out) }], { fmt: (v) => Math.round(v * 10) / 10 })}
+        <details><summary class="muted">Table</summary><table><thead><tr><th>Week of</th><th class="num">Received</th><th class="num">Delivered</th></tr></thead><tbody>${s.weekly.map((w) => `<tr><td>${dayStr(w.week)}</td><td class="num">${w.in}</td><td class="num">${w.out}</td></tr>`).join("")}</tbody></table></details>
       </section>
-      <section class="panel"><h2>Turnaround by how busy you were when it came in</h2>
-        ${load.length ? barChart(load.map((b) => ({ label: b.bucket, tip: `${b.bucket} (${b.range}), ${plural(b.n, "item")}` })), [{ name: "Time on me", color: "var(--series-1)", values: load.map((b) => b.median_on_me) }, { name: "Waiting on others", color: "var(--series-2)", values: load.map((b) => b.median_waiting) }], { fmt: (v) => fmtDays(v) }) : `<p class="muted">Deliver a few items to see this.</p>`}
-        <p class="muted">Median days per item. "Busy" = how many items were open when it came in, split into thirds of your own range.</p>
+      <section class="panel"><h2>Turnaround by workload at intake</h2>
+        ${load.length ? barChart(load.map((b) => ({ label: b.bucket, tip: `${b.bucket} (${b.range}), ${plural(b.n, "item")}` })), [{ name: "Active time", color: "var(--series-1)", values: load.map((b) => b.median_on_me) }, { name: "Waiting on others", color: "var(--series-2)", values: load.map((b) => b.median_waiting) }], { fmt: (v) => fmtDays(v) }) : `<p class="muted">Available once items have been delivered.</p>`}
+        <p class="muted">Median days per item. Workload = number of open items when the item was received, split into thirds of the observed range.</p>
       </section>
     </div>
-    <section class="panel"><h2>By load</h2>${table(s.by_load.filter((b) => b.n), "Load when it came in")}</section>
+    <section class="panel"><h2>By workload</h2>${table(s.by_load.filter((b) => b.n), "Workload at intake")}</section>
     <div class="grid2">
       <section class="panel"><h2>By size</h2>${table(s.by_size, "Size")}</section>
-      <section class="panel"><h2>By who asked</h2>${table(s.by_requester, "Requester")}</section>
+      <section class="panel"><h2>By requester</h2>${table(s.by_requester, "Requester")}</section>
     </div>
     <div class="grid2">
       ${area ? "" : `<section class="panel"><h2>By area</h2>${table(s.by_area, "Area")}</section>`}
-      <section class="panel"><h2>By how it came in</h2>${table(s.by_source, "Source")}</section>
+      <section class="panel"><h2>By source</h2>${table(s.by_source, "Source")}</section>
     </div>
-    <section class="panel"><h2>Delivered items</h2>${s.delivered.length ? `<div class="table-wrap"><table><thead><tr><th>Item</th><th>Delivered</th><th class="num">Turnaround</th><th class="num">On me</th><th class="num">Waiting</th><th class="num">Load</th><th class="num">Reopens</th></tr></thead><tbody>${s.delivered.map((d) => `<tr><td><a href="#/item/${d.id}">${esc(d.title)}</a> <span class="muted">${esc(d.area)}${d.size ? " · " + d.size : ""}</span></td><td>${dayStr(d.delivered)}</td><td class="num">${fmtDays(d.turnaround_days)}</td><td class="num">${fmtDays(d.on_me_days)}</td><td class="num">${fmtDays(d.waiting_days)}</td><td class="num">${d.load}</td><td class="num">${d.reopens}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing delivered in this window.</p>`}</section>
+    <section class="panel"><h2>Delivered items</h2>${s.delivered.length ? `<div class="table-wrap"><table><thead><tr><th>Item</th><th>Delivered</th><th class="num">Turnaround</th><th class="num">Active</th><th class="num">Waiting</th><th class="num">Workload</th><th class="num">Reopens</th></tr></thead><tbody>${s.delivered.map((d) => `<tr><td><a href="#/item/${d.id}">${esc(d.title)}</a> <span class="muted">${esc(d.area)}${d.size ? " · " + d.size : ""}</span></td><td>${dayStr(d.delivered)}</td><td class="num">${fmtDays(d.turnaround_days)}</td><td class="num">${fmtDays(d.on_me_days)}</td><td class="num">${fmtDays(d.waiting_days)}</td><td class="num">${d.load}</td><td class="num">${d.reopens}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No items delivered in this period.</p>`}</section>
     ${s.now.oldest_open ? `<p class="muted">Oldest open item: <a href="#/item/${s.now.oldest_open.id}">${esc(s.now.oldest_open.title)}</a>, ${plural(s.now.oldest_open.days, "day")} old. ${s.now.parked} parked.</p>` : ""}`;
   $("#s-days").onchange = (e) => (location.hash = "#/stats?days=" + e.target.value);
   wireTips(view);
@@ -663,12 +663,12 @@ async function viewAll(params) {
   if (gone(h0)) return;
   view.innerHTML = `
     <div class="filters">
-      <label>Search<input id="a-q" value="${esc(text)}" placeholder="title, person, notes"></label>
+      <label>Search<input id="a-q" value="${esc(text)}" placeholder="Title, person or notes"></label>
       <label>Status<select id="a-st"><option value="">Any</option>${S.statuses.map((s) => `<option value="${s}" ${s === st ? "selected" : ""}>${STATUS_LABEL[s]}</option>`).join("")}</select></label>
       <a href="/api/export" download="taskmaster-export.json">Export everything (JSON)</a>
     </div>
-    <div class="panel table-wrap"><table><thead><tr><th>Item</th><th>Status</th><th>Area</th><th>Who asked</th><th>Due</th><th>Updated</th></tr></thead>
-    <tbody>${rows.map((r) => `<tr><td><a href="#/item/${r.id}">${esc(r.title)}</a></td><td><span class="status-pill s-${r.status}">${STATUS_LABEL[r.status]}</span></td><td>${areaTag(r.area)}</td><td>${esc(r.requester)}</td><td>${r.due ? dayStr(r.due) : ""}</td><td>${when(r.touched_at)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">Nothing here.</td></tr>`}</tbody></table></div>`;
+    <div class="panel table-wrap"><table><thead><tr><th>Item</th><th>Status</th><th>Area</th><th>Requester</th><th>Due</th><th>Updated</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td><a href="#/item/${r.id}">${esc(r.title)}</a></td><td><span class="status-pill s-${r.status}">${STATUS_LABEL[r.status]}</span></td><td>${areaTag(r.area)}</td><td>${esc(r.requester)}</td><td>${r.due ? dayStr(r.due) : ""}</td><td>${when(r.touched_at)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">No matching items.</td></tr>`}</tbody></table></div>`;
   const go = () => { const p = new URLSearchParams({ q: $("#a-q").value, status: $("#a-st").value }); location.hash = "#/all?" + p; };
   $("#a-st").onchange = go;
   $("#a-q").onkeydown = (e) => { if (e.key === "Enter") go(); };
@@ -678,18 +678,18 @@ async function viewSettings() {
   view.innerHTML = `
     <h1>Settings</h1>
     <form id="set-form" class="panel">
-      <label>Areas <span class="hint">one per line, in the order you want them</span><textarea name="areas" rows="7">${esc(S.areas.join("\n"))}</textarea></label>
-      <h3>Nudge me when there's no update after (days)</h3>
+      <label>Areas <span class="hint">one per line, in display order</span><textarea name="areas" rows="7">${esc(S.areas.join("\n"))}</textarea></label>
+      <h3>Flag items without an update after (days)</h3>
       <div class="row">
-        <label>Inbox not sorted<input type="number" min="1" name="inbox" value="${S.nudge.inbox}"></label>
-        <label>Top 3 on me<input type="number" min="1" name="active_top" value="${S.nudge.active_top}"></label>
-        <label>Rest on me<input type="number" min="1" name="active" value="${S.nudge.active}"></label>
+        <label>Inbox (not triaged)<input type="number" min="1" name="inbox" value="${S.nudge.inbox}"></label>
+        <label>Top 3 active<input type="number" min="1" name="active_top" value="${S.nudge.active_top}"></label>
+        <label>Other active<input type="number" min="1" name="active" value="${S.nudge.active}"></label>
         <label>Waiting on others<input type="number" min="1" name="waiting" value="${S.nudge.waiting}"></label>
       </div>
       <div class="actions"><button class="primary">Save</button></div>
     </form>
     <section class="panel" id="sync-panel"><h2>Sync</h2><p class="muted">Loading…</p></section>
-    <p class="muted">This is the <b>${esc(S.instance)}</b> copy. <a href="/api/export" download="taskmaster-export.json">Export everything (JSON)</a></p>`;
+    <p class="muted">Instance: <b>${esc(S.instance)}</b>. <a href="/api/export" download="taskmaster-export.json">Export everything (JSON)</a></p>`;
   renderSyncPanel();
   $("#set-form").onsubmit = async (e) => {
     e.preventDefault();
@@ -769,7 +769,7 @@ async function submitIntake(e) {
       return { at: $(".p-at", r).value, status, waiting_on: status === "waiting" ? text : "",
                reason: status === "waiting" ? "" : text, park_until: $(".p-until input", r).value || null };
     });
-    // It starts on you unless the first thing that happened was you picking it up.
+    // The item starts Active unless the first milestone is starting work (then it starts in the inbox).
     body.status = history[0]?.status === "active" ? "inbox" : "active";
     body.came_in = d.came_in;
     body.history = history;
@@ -796,23 +796,23 @@ async function renderSyncPanel() {
   const el = $("#sync-panel");
   if (!el) return;
   const o = await api("GET", "/api/outbox").catch(() => null);
-  if (!o) { el.innerHTML = `<h2>Sync</h2><p class="error">Couldn't load sync state.</p>`; return; }
+  if (!o) { el.innerHTML = `<h2>Sync</h2><p class="error">Could not load the sync status.</p>`; return; }
   const parts = [`<h2>Sync</h2>`];
   if (o.configured) {
     parts.push(`<p>Sends the outline of this copy's items (area, status, size, dates, never titles or notes) to <code>${esc(o.url)}</code> every ${Math.round(o.every_seconds / 60)} min.</p>
       <dl class="kv"><dt>Last success</dt><dd>${o.last_ok_at ? when(o.last_ok_at) : "never"}</dd>
       <dt>Waiting to send</dt><dd>${o.pending_changes ?? "–"} changes</dd>
-      ${o.last_error ? `<dt>Last problem</dt><dd class="error">${esc(o.last_error)} (${when(o.last_error_at)})</dd>` : ""}</dl>
-      <p class="muted">When the other copy can't be reached, changes wait here and go out next time.</p>
+      ${o.last_error ? `<dt>Last error</dt><dd class="error">${esc(o.last_error)} (${when(o.last_error_at)})</dd>` : ""}</dl>
+      <p class="muted">When the other copy is unreachable, changes are queued and sent on the next successful sync.</p>
       <p><button id="sync-now">Sync now</button></p>`);
   }
   if (o.receives) {
     parts.push(o.received.length
       ? `<p>Receiving from: ${o.received.map((r) => `<b>${esc(r.origin)}</b> (last push ${when(r.last_push_at)})`).join(", ")}</p>`
-      : `<p class="muted">Ready to receive from other copies; nothing received yet.</p>`);
+      : `<p class="muted">Ready to receive from other copies. Nothing received yet.</p>`);
     parts.push(`<label class="check"><input type="checkbox" id="hide-synced" ${S.hide_synced ? "checked" : ""}> Hide items synced from other copies (everywhere: lists, report, stats)</label>`);
   }
-  if (!o.configured && !o.receives) parts.push(`<p class="muted">Not set up. See the README, "Sync".</p>`);
+  if (!o.configured && !o.receives) parts.push(`<p class="muted">Not configured. See the README, "Sync".</p>`);
   el.innerHTML = parts.join("");
   const btn = $("#sync-now");
   if (btn) btn.onclick = async () => {
@@ -855,7 +855,7 @@ async function route() {
     else if (name === "settings") await viewSettings();
     else await viewNow();
   } catch (e) {
-    view.innerHTML = `<p class="error">Couldn't load: ${esc(e.message)}</p>`;
+    view.innerHTML = `<p class="error">Could not load this page: ${esc(e.message)}</p>`;
   }
 }
 
