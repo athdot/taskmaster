@@ -1,59 +1,85 @@
 # Taskmaster
 
-A self-hosted tracker for everything on your plate (work, school, side projects, home)
-that also measures how you're doing. Every change is logged, so the stats come out on
-their own: turnaround, time the ball was with you vs with someone else, reopen rate, and
-how all of that shifts when you're busy.
+Taskmaster is a self-hosted, single-user task tracker for work and life. It records every
+change to every item, so performance stats come out of normal use: turnaround time, time
+spent working vs waiting on others, reopen rate, and how these change with workload.
 
-It's built for one person: requests that arrive in a hallway or a chat get captured in
-seconds, every item always says whose move it is, setting something aside is a decision
-with a date, and a sync report shows your manager what moved and why.
+Main features:
+
+- quick capture of requests from any source, including verbal ones
+- a clear owner for the next step of every item
+- deliberate deprioritization: parking needs a reason and a review date
+- a printable sync report for status meetings
 
 ## How it works
 
-**Every item is in one state, and it's always clear whose move it is.**
+Each item is in exactly one state:
 
-| State | Meaning | Whose move |
+| State | Meaning | Next step is with |
 | --- | --- | --- |
-| Inbox | Captured, not sorted yet | you (to decide) |
-| On me (active) | You're working on it | you |
-| Waiting | Handed off: you're waiting on a named person | them |
-| Parked | Set aside **on purpose**: needs a reason and a date to look at it again | nobody until that date |
-| Delivered | Handed over. Can be reopened, which counts in your stats | – |
-| Dropped | Decided not to do it (needs a reason; kept in history) | – |
+| Inbox | Captured, not triaged yet | the owner (to triage) |
+| Active (shown as "On me") | Being worked on | the owner |
+| Waiting | Handed off to a named person | that person |
+| Parked | Set aside on purpose, with a reason and a review date | nobody until the review date |
+| Delivered | Handed over. Can be reopened; reopens are counted in the stats | – |
+| Dropped | Not going to be done (needs a reason; kept in the history) | – |
 
-- **Intake** (`+ New` or press `N`): what, area, who asked, how it came in (verbal, email,
-  chat…), size, due date, notes, steps. About 10 seconds for a verbal request.
-- **Due dates are optional.** Most work has none: its place in the ranking says when it
-  gets done, and the nudges make sure it doesn't go quiet. A due date only adds the
-  "due soon / overdue" flags.
-- **Past work**: in `+ New`, open *Already happened? Log past work*: the date it came in,
-  then what happened since (handed off to…, on me again, delivered, reopened, parked,
-  dropped, notes), each with its date. On any item, *+ Past milestone* adds one later, and
-  *Came in* can be moved earlier. Stats count these dates as if they'd been logged live
-  (load at intake is counted as it was then). Marked "logged later" in the history.
-- **Ranking**: drag ⋮⋮ on the Now page. One order across everything open. After a move
-  it asks *why* (optional); reasons show in the sync report.
-- **Notes** on any item ("committed part 1, still on the tests"). A note counts as an update.
-- **Nudges**: an item with no update for a while is flagged (defaults: inbox 2 days,
-  top 3 on you 3 days, the rest 7, waiting 5 = follow up). Settings, or per item.
-- **Weekly review**: parked items that came back, inbox, items gone quiet, follow-ups,
-  due in 7 days, delivered since last review.
-- **Sync report**: for a team sync, filtered to one area (Work by default): delivered,
-  in progress in priority order, waiting on whom and for how long, priority decisions
-  (re-ranks, parks, drops, reopens) with reasons, new requests. Print / PDF works.
-  *Mark as reported* makes the next one start from now.
-- **Stats**: delivered count, median turnaround (came in → first delivered), median time
-  on you, share of time spent waiting on others, reopen rate, in vs out per week, and
-  turnaround split by how busy you were when the item came in (number of open items at
-  intake, split into thirds of your own range). Also by size, requester, area and source.
+### Features
 
-## Run it
+- **Intake** (`+ New` or the `N` key): title, area, requester, source (verbal, email,
+  chat, …), size, due date, notes and steps.
+- **Optional due dates.** An item's position in the ranking sets its priority, and nudges
+  keep it from going stale. A due date adds "due soon" and "overdue" flags.
+- **Past work.** In the `+ New` form, *Already happened? Log past work* takes the date the
+  item came in, followed by dated milestones:
+  - hand-offs, resumes and reopens
+  - deliveries, parks and drops
+  - notes
+
+  On an existing item, *+ Past milestone* adds one later, and *Came in* can be set to an
+  earlier date. Stats treat backdated entries the same as live ones, including the workload
+  at intake. The history marks them "logged later".
+- **Ranking.** Drag the handle (⋮⋮) on the Now page. There is one order across all open
+  items. Each move can carry an optional reason, which appears in the sync report.
+- **Notes** on any item. A note counts as an update.
+- **Nudges.** Items without an update are flagged after a set number of days:
+  - inbox: 2
+  - top 3 active: 3
+  - other active: 7
+  - waiting: 5 (a reminder to follow up)
+
+  These limits can be changed in Settings or per item.
+- **Weekly review** lists the items that need a decision:
+  - parked items whose review date has arrived
+  - the inbox
+  - stale items and follow-ups
+  - items due within 7 days
+  - items delivered since the last review
+- **Sync report** for status meetings, filtered to one area (Work by default). It covers:
+  - what was delivered
+  - work in progress, in priority order
+  - who each waiting item is with, and for how long
+  - priority decisions (re-ranks, parks, drops, reopens) with their reasons
+  - new requests
+
+  It prints to PDF. *Mark as reported* starts the next report from that point.
+- **Stats:**
+  - items delivered
+  - median turnaround (came in → first delivered)
+  - median active time
+  - share of time spent waiting on others
+  - reopen rate
+  - items in vs delivered per week
+  - turnaround by workload at intake (the number of open items at the time, split into
+    thirds of the observed range)
+  - breakdowns by size, requester, area and source
+
+## Running
 
 With Docker:
 
 ```bash
-git clone <this repo> taskmaster && cd taskmaster
+git clone <repository-url> taskmaster && cd taskmaster
 docker compose up -d --build
 ```
 
@@ -64,44 +90,57 @@ uv sync --no-dev
 uv run uvicorn taskmaster.app:app --port 8000
 ```
 
-Then open http://localhost:8000. Data goes in `data/taskmaster.db` (SQLite). A copy is
-made daily in `data/backups/` (last 14 kept). `/api/export` downloads everything as JSON.
+The app is then at http://localhost:8000.
 
-| Setting (environment) | Default | |
+- **Data:** stored in `data/taskmaster.db` (SQLite).
+- **Backups:** a copy is made daily in `data/backups/`, and the last 14 are kept.
+- **Export:** `/api/export` returns all data as JSON.
+
+| Environment variable | Default | Purpose |
 | --- | --- | --- |
-| `TASKMASTER_DB` | `data/taskmaster.db` | database file |
-| `TASKMASTER_INSTANCE` | `personal` | name of this copy (e.g. `work`, `personal`); stored on each item |
-| `TZ` | the machine's zone (`UTC` in Docker) | what "today" means, e.g. `America/New_York` |
-| `TASKMASTER_PORT` | `8000` | host port (Docker) |
+| `TASKMASTER_DB` | `data/taskmaster.db` | Database file |
+| `TASKMASTER_INSTANCE` | `personal` | Name of this copy (e.g. `work`, `personal`); stored on each item |
+| `TZ` | System time zone (`UTC` in Docker) | Time zone for "today", e.g. `America/New_York` |
+| `TASKMASTER_PORT` | `8000` | Host port (Docker) |
 
-Areas (Work, Study, Projects, Home, Personal) and nudge times are changed in Settings.
+Areas (default: Work, Study, Projects, Home, Personal) and nudge intervals are set in
+Settings.
 
-**There's no login.** The Docker setup listens on localhost only. To reach it from other
-devices, put it behind something that controls access: a VPN such as Tailscale or
-WireGuard, or a reverse proxy with authentication. Don't expose it to the internet as is.
-Machine-specific Compose settings (proxy labels, networks) go in a `compose.override.yml`,
-which Compose merges automatically and git ignores.
+**There is no authentication.** The Docker setup listens on localhost only. For access
+from other devices, put it behind an access-controlled layer: a VPN such as Tailscale or
+WireGuard, or a reverse proxy with authentication. Do not expose it directly to the
+internet. Machine-specific Compose settings (proxy labels, networks) belong in a
+`compose.override.yml`, which Compose merges automatically and git ignores.
 
 ## Sync between two copies (optional)
 
-Say you keep one copy on a work laptop and one at home, and want the home copy to show
-everything. Sync is **one way**: the sending copy pushes the **outline** of its items
-(area, status, size, due/park dates, timestamps, reopen count, load at intake, and the
-status events behind the stats), never titles, descriptions, notes, names or steps (see
-`BARE_ITEM` / `BARE_EVENT` in `taskmaster/sync.py`). So work details stay on the work
-machine, while the home copy can still plan your time and count the work in your stats.
-There, synced items are read-only (you can still rank them), marked 🔒, and can be hidden
-everywhere with one switch in Settings.
+Two copies can be linked, for example one on a work computer and one on a home server, so
+that the home copy shows all items. Sync is **one way**.
+
+The sending copy pushes only the **outline** of its items:
+
+- area, status, size, and due and park dates
+- timestamps, reopen count and workload at intake
+- the status events the stats are computed from
+
+It never pushes titles, descriptions, notes, names or steps (see `BARE_ITEM` and
+`BARE_EVENT` in `taskmaster/sync.py`). Details stay on the sending machine, and the
+receiving copy can still use the items for planning and stats. On the receiving copy,
+synced items:
+
+- are read-only, but can be ranked
+- are marked 🔒
+- can be hidden everywhere with one switch in Settings
 
 ```
 sending copy --GET /api/sync/status, POST /api/sync/push--> receiving copy
              (directly, or through any proxy that forwards to /api/sync/)
 ```
 
-1. Make a token: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
-2. **Receiving copy:** put it in `.env` as `TASKMASTER_SYNC_TOKEN` (see `.env.example`).
-   A copy with a token and no sync URL receives.
-3. **Sending copy:** the same token, a different instance name and the receiver's URL.
+1. Generate a token: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
+2. **Receiving copy:** set `TASKMASTER_SYNC_TOKEN` in `.env` (see `.env.example`). A copy
+   with a token and no sync URL receives.
+3. **Sending copy:** use the same token, a different instance name and the receiver's URL.
    A copy with a sync URL only sends; it never accepts pushes.
 
    ```bash
@@ -111,37 +150,50 @@ sending copy --GET /api/sync/status, POST /api/sync/push--> receiving copy
    uv run uvicorn taskmaster.app:app --port 8000
    ```
 
-   If you have to call a proxy by IP address while it routes by hostname, set
-   `TASKMASTER_SYNC_HOST` to the hostname it expects.
+   When a proxy is called by IP address but routes by hostname, set `TASKMASTER_SYNC_HOST`
+   to the hostname it expects.
 
-Every `TASKMASTER_SYNC_EVERY` seconds (default 300) the sender asks the receiver how far
-it got (`GET /status`) and sends the rest in batches (`POST /push`). Events carry their id,
-so a repeated push changes nothing. When the receiver can't be reached (laptop away from
-home, receiver down), the sender keeps its changes and tries again later. Settings shows
-the last sync, what's waiting, the last error, and a *Sync now* button. Deleting an item
-on the sender deletes it on the receiver too.
+How sync runs:
 
-If you put a proxy in front of the receiver, forward only `/api/sync/` (plus `/api/health`
-for health checks): everything else in the API is unauthenticated.
+- **Schedule:** every `TASKMASTER_SYNC_EVERY` seconds (default 300), the sender asks the
+  receiver for its position (`GET /status`). It then sends the remaining changes in batches
+  (`POST /push`).
+- **Repeats are safe:** events carry their ids, so pushing the same change twice changes
+  nothing.
+- **Offline:** if the receiver is unreachable, the sender keeps its changes and retries
+  later.
+- **Settings page:** shows the last sync, pending changes and the last error, with a
+  *Sync now* button.
+- **Deletes:** deleting an item on the sender also deletes it on the receiver.
 
-## Develop
+A proxy in front of the receiver should forward only `/api/sync/` (and `/api/health` for
+health checks). The rest of the API is unauthenticated.
+
+## Development
 
 ```bash
 uv sync
 uv run pytest
-TASKMASTER_DB=/tmp/demo.db uv run python scripts/demo_data.py   # fake data to look at
+TASKMASTER_DB=/tmp/demo.db uv run python scripts/demo_data.py   # sample data
 TASKMASTER_DB=/tmp/demo.db uv run uvicorn taskmaster.app:app --reload
 ```
 
-FastAPI + SQLite backend (`taskmaster/`), one-page vanilla JS UI (`taskmaster/static/`), no build step.
+The backend (`taskmaster/`) uses FastAPI and SQLite. The UI (`taskmaster/static/`) is a
+single page of plain JavaScript with no build step.
 
 ## Roadmap
 
-- **Built:** intake, states, event log, notes, steps, ranking, parking, weekly review,
-  sync report, stats, past work, one-way sync between copies.
-- **Ideas:** phone notifications (e.g. ntfy) for new items and nudges; calendar import for
-  due dates; automatic intake from email or chat.
+- **Done:**
+  - intake, states and the event log
+  - notes, steps, ranking and parking
+  - weekly review, sync report and stats
+  - past work
+  - one-way sync between copies
+- **Ideas:**
+  - push notifications (e.g. ntfy) for new items and nudges
+  - calendar import for due dates
+  - automatic intake from email or chat
 
 ## License
 
-MIT: see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
