@@ -161,3 +161,23 @@ def test_old_work_copy_ignores_hand_overs_and_old_receiver_ignores_titles(env, m
                        "updated_at": it["updated_at"], "title": "Leaked?"}], "events": []})
     assert r.status_code == 200
     assert _personal(env, "GET", f"/api/items/{it['id']}")["title"].startswith("Work item #")
+
+
+def test_area_owner_routes_new_items_by_default(env):
+    items, sync, work = env["items"], env["sync"], env["work"]
+    _first_push(env)
+    s = _personal(env, "GET", "/api/settings")
+    assert s["handover_targets"][0]["areas"] == {"Work": 1}
+    with env["as_copy"]("personal"):
+        bad = env["personal"].put("/api/settings", json={"area_owner": {"Work": "nobody"}})
+    assert bad.status_code == 400
+    assert _personal(env, "PUT", "/api/settings", {"area_owner": {"Work": "work"}})["area_owner"] == {"Work": "work"}
+    auto = _personal(env, "POST", "/api/items", {"title": "Goes to work", "area": "Work"})
+    assert auto["handover"] == "work"
+    kept = _personal(env, "POST", "/api/items", {"title": "Chosen: stays here", "area": "Work", "handover_to": ""})
+    other = _personal(env, "POST", "/api/items", {"title": "Groceries", "area": "Home"})
+    assert kept["handover"] == "" and other["handover"] == ""
+    work(sync.push_once)
+    assert work(items.get, auto["id"])["title"] == "Goes to work"
+    titles = {i["title"] for i in _personal(env, "GET", "/api/items")}
+    assert {"Chosen: stays here", "Groceries"} <= titles  # the fusion: both copies' items in one list

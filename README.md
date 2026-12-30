@@ -210,8 +210,12 @@ items:
 The receiving copy (for example, the one reachable from a phone) can't reach the sending
 copy, so the sending copy **collects** what was entered for it on each sync:
 
-- **New items:** in **+ New**, choose "Add to: the work copy". The item is stored with all its
-  fields and stays editable until the sending copy collects it. It is then created there with
+- **Area owners:** in the receiving copy's Settings, each area can be owned by a sending
+  copy (for example, Work by the work copy). New items in that area then go to that copy
+  automatically. Each copy's items appear together on the receiving copy.
+- **New items:** in **+ New**, "Saved in" follows the area's owner and can be changed for a
+  single item. An item for another copy is stored with all its fields and stays editable
+  until that copy collects it. It is then created there with
   its full history, and the receiving copy keeps only what the sharing switches allow.
 - **Milestones and journal entries** for a synced item: "+ Milestone or journal entry" on its
   page. They are applied in the sending copy as dated milestones (dated when entered). If one

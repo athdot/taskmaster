@@ -112,7 +112,8 @@ def get_settings(conn: sqlite3.Connection = Conn):
     return {**db.settings(conn), "statuses": items.STATUSES, "sources": items.SOURCES,
             "sizes": items.SIZES, "today": db.today().isoformat(),
             "sync_share": sync.share(conn), "sends": bool(sync.SYNC_URL),
-            "handover_targets": handover.targets(conn) if sync.receives() else []}
+            "handover_targets": handover.targets(conn) if sync.receives() else [],
+            "area_owner": handover.area_owners(conn) if sync.receives() else {}}
 
 
 @app.put("/api/settings")
@@ -127,6 +128,8 @@ def put_settings(data: dict = Body(...), conn: sqlite3.Connection = Conn):
         db.set_meta(conn, "nudge", nudge)
     if "hide_synced" in data:
         db.set_meta(conn, "hide_synced", bool(data["hide_synced"]))
+    if isinstance(data.get("area_owner"), dict) and sync.receives():
+        handover.set_area_owners(conn, data["area_owner"])
     if isinstance(data.get("sync_share"), dict):
         sync.set_share(conn, data["sync_share"])
     conn.commit()
@@ -148,8 +151,12 @@ def list_items(status: str | None = None, area: str | None = None, q: str | None
 
 @app.post("/api/items", status_code=201)
 def create_item(data: dict = Body(...), conn: sqlite3.Connection = Conn):
-    if data.get("handover_to"):
-        return handover.create_for(conn, str(data["handover_to"]), data)
+    # Without an explicit choice (handover_to: "" = this copy), the area's owner decides.
+    target = data.get("handover_to")
+    if target is None and sync.receives():
+        target = handover.owner_for(conn, data.get("area"))
+    if target:
+        return handover.create_for(conn, str(target), data)
     return items.create(conn, data)
 
 

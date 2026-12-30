@@ -895,6 +895,10 @@ function openIntake() {
   const targets = S.handover_targets || [];
   $("#target-row").hidden = !targets.length;
   f.handover_to.innerHTML = `<option value="">This copy</option>` + targets.map((t) => `<option value="${esc(t.origin)}">The ${esc(t.origin)} copy</option>`).join("");
+  // The area's owner (Settings) decides by default.
+  const follow = () => { f.handover_to.value = (S.area_owner || {})[f.area.value] || ""; };
+  f.area.onchange = follow;
+  follow();
   $("#past").open = false;
   $("#past-rows").innerHTML = "";
   f.came_in.max = todayStr();
@@ -942,7 +946,8 @@ async function submitIntake(e) {
   const d = Object.fromEntries(new FormData(f));
   const body = {
     title: d.title, pertains_to: d.pertains_to, area: d.area, size: d.size, due: d.due || null, requester: d.requester,
-    handover_to: d.handover_to || undefined,
+    // Sent as chosen ("" = this copy), so the server applies the area's owner only when there is no choice.
+    handover_to: $("#target-row").hidden ? undefined : d.handover_to,
     source: d.source, note: d.note, checklist: d.checklist.split("\n"), status: d.start ? "active" : "inbox",
   };
   if ($("#past").open) {
@@ -980,6 +985,8 @@ async function renderSyncPanel() {
   if (!el) return;
   const o = await api("GET", "/api/outbox").catch(() => null);
   if (!o) { el.innerHTML = `<h2>Sync</h2><p class="error">Could not load the sync status.</p>`; return; }
+  // Copies that sync here may have appeared since the page loaded.
+  if (o.receives) S = { ...S, ...(await api("GET", "/api/settings").catch(() => ({}))) };
   const parts = [`<h2>Sync</h2>`];
   const UPDATE = "In this copy's folder run <code>git pull</code>, then <code>uv sync --no-dev</code>, then restart it. Data and settings are kept; the database is upgraded automatically.";
   if (o.configured && o.update_required) {
@@ -1004,6 +1011,17 @@ async function renderSyncPanel() {
       ? `<p>Receiving from: ${o.received.map((r) => `<b>${esc(r.origin)}</b> (last push ${when(r.last_push_at)}; version ${esc(r.version || "before 0.2.0")}${r.sender_older ? ", older than this copy; updating it is optional" : ""})`).join(", ")}</p>`
       : `<p class="muted">Ready to receive from other copies. Nothing received yet.</p>`);
     parts.push(`<label class="check"><input type="checkbox" id="hide-synced" ${S.hide_synced ? "checked" : ""}> Hide items synced from other copies (everywhere: lists, report, stats)</label>`);
+    const targets = S.handover_targets || [];
+    if (targets.length) {
+      const own = S.area_owner || {};
+      const areas = [...new Set([...S.areas, ...targets.flatMap((t) => Object.keys(t.areas || {}))])];
+      const used = (a) => targets.filter((t) => t.areas?.[a]).map((t) => `${t.areas[a]} from ${esc(t.origin)}`).join(", ");
+      parts.push(`<h3>Area owners</h3>
+        <p class="muted small">New items in an area go to the copy that owns it, without choosing each time (it can still be changed in the form). That copy collects them at its next sync; synced items from all copies show here together.</p>
+        <div class="table-wrap"><table id="owners"><thead><tr><th>Area</th><th>Owned by</th><th class="num">Synced items</th></tr></thead><tbody>
+        ${areas.map((a) => `<tr><td>${areaTag(a)}</td><td><select data-area="${esc(a)}" aria-label="Owner of ${esc(a)}"><option value="">This copy</option>${targets.map((t) => `<option value="${esc(t.origin)}" ${own[a] === t.origin ? "selected" : ""}>The ${esc(t.origin)} copy</option>`).join("")}</select></td><td class="num muted">${used(a) || "–"}</td></tr>`).join("")}
+        </tbody></table></div>`);
+    }
   }
   if (!o.configured && !o.receives) parts.push(`<p class="muted">Not configured. See the README, "Sync".</p>`);
   parts.push(`<p class="muted">This copy: version ${esc(o.version)} (sync protocol ${o.protocol}).</p>`);
@@ -1020,6 +1038,13 @@ async function renderSyncPanel() {
     try {
       S = { ...S, ...(await api("PUT", "/api/settings", { sync_share })) };
       toast("Saved. The next sync applies it to all items.");
+    } catch (e) { fail(e); }
+  });
+  $$("#owners select").forEach((sel) => sel.onchange = async () => {
+    const area_owner = Object.fromEntries($$("#owners select").map((x) => [x.dataset.area, x.value]).filter(([, v]) => v));
+    try {
+      S = { ...S, ...(await api("PUT", "/api/settings", { area_owner })) };
+      toast(sel.value ? `New ${esc(sel.dataset.area)} items go to the ${esc(sel.value)} copy` : `New ${esc(sel.dataset.area)} items stay in this copy`);
     } catch (e) { fail(e); }
   });
   const hide = $("#hide-synced");

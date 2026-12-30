@@ -35,10 +35,39 @@ def targets(conn) -> list[dict]:
     out = []
     for r in conn.execute("SELECT key FROM meta WHERE key LIKE 'sync_in:%' ORDER BY key"):
         st = db.get_meta(conn, r["key"], {})
-        out.append({"origin": r["key"].split(":", 1)[1], "version": st.get("version"),
+        origin = r["key"].split(":", 1)[1]
+        out.append({"origin": origin, "version": st.get("version"),
                     "can_collect": (st.get("protocol") or 1) >= PROTOCOL_NEEDED,
-                    "last_push_at": st.get("last_push_at")})
+                    "last_push_at": st.get("last_push_at"),
+                    # Areas that copy's items use, with counts (to suggest area owners).
+                    "areas": {a["area"]: a["n"] for a in conn.execute(
+                        "SELECT area, COUNT(*) AS n FROM items WHERE origin = ? GROUP BY area ORDER BY n DESC",
+                        (origin,))}})
     return out
+
+
+def area_owners(conn) -> dict:
+    """Area -> the copy that owns it. New items in that area go to that copy by default."""
+    return db.get_meta(conn, "area_owner", {})
+
+
+def set_area_owners(conn, owners: dict) -> dict:
+    known = {t["origin"] for t in targets(conn)}
+    clean = {}
+    for area, origin in owners.items():
+        if not isinstance(area, str) or not area.strip() or not origin:
+            continue
+        if origin not in known:
+            raise items.Invalid(f"No copy named {origin!r} syncs to this one.")
+        clean[area.strip()] = origin
+    db.set_meta(conn, "area_owner", clean)
+    return clean
+
+
+def owner_for(conn, area) -> str:
+    """The copy a new item in `area` goes to ('' = this copy)."""
+    origin = area_owners(conn).get((area or "").strip(), "")
+    return origin if origin in {t["origin"] for t in targets(conn)} else ""
 
 
 def _target(conn, origin) -> dict:
