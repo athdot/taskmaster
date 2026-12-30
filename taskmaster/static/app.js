@@ -924,6 +924,12 @@ async function renderSyncPanel() {
   const o = await api("GET", "/api/outbox").catch(() => null);
   if (!o) { el.innerHTML = `<h2>Sync</h2><p class="error">Could not load the sync status.</p>`; return; }
   const parts = [`<h2>Sync</h2>`];
+  const UPDATE = "In this copy's folder run <code>git pull</code>, then <code>uv sync --no-dev</code>, then restart it. Data and settings are kept; the database is upgraded automatically.";
+  if (o.configured && o.update_required) {
+    parts.push(`<div class="alert"><b>Update needed.</b> The other copy can't accept changes from this version (${esc(o.version)}). Changes are kept here until then. ${UPDATE}</div>`);
+  } else if (o.configured && o.receiver_newer) {
+    parts.push(`<p class="muted">A newer version (${esc(o.receiver_version)}) runs on the receiving copy; this copy is ${esc(o.version)}. Sync still works; updating is optional. ${UPDATE}</p>`);
+  }
   if (o.configured) {
     parts.push(`<p>Sends the outline of this copy's items (area, status, size, dates, never titles or notes) to <code>${esc(o.url)}</code> every ${Math.round(o.every_seconds / 60)} min.</p>
       <dl class="kv"><dt>Last success</dt><dd>${o.last_ok_at ? when(o.last_ok_at) : "never"}</dd>
@@ -934,11 +940,12 @@ async function renderSyncPanel() {
   }
   if (o.receives) {
     parts.push(o.received.length
-      ? `<p>Receiving from: ${o.received.map((r) => `<b>${esc(r.origin)}</b> (last push ${when(r.last_push_at)})`).join(", ")}</p>`
+      ? `<p>Receiving from: ${o.received.map((r) => `<b>${esc(r.origin)}</b> (last push ${when(r.last_push_at)}; version ${esc(r.version || "before 0.2.0")}${r.sender_older ? ", older than this copy; updating it is optional" : ""})`).join(", ")}</p>`
       : `<p class="muted">Ready to receive from other copies. Nothing received yet.</p>`);
     parts.push(`<label class="check"><input type="checkbox" id="hide-synced" ${S.hide_synced ? "checked" : ""}> Hide items synced from other copies (everywhere: lists, report, stats)</label>`);
   }
   if (!o.configured && !o.receives) parts.push(`<p class="muted">Not configured. See the README, "Sync".</p>`);
+  parts.push(`<p class="muted">This copy: version ${esc(o.version)} (sync protocol ${o.protocol}).</p>`);
   el.innerHTML = parts.join("");
   const btn = $("#sync-now");
   if (btn) btn.onclick = async () => {

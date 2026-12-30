@@ -126,6 +126,24 @@ WireGuard, or a reverse proxy with authentication. Do not expose it directly to 
 internet. Machine-specific Compose settings (proxy labels, networks) belong in a
 `compose.override.yml`, which Compose merges automatically and git ignores.
 
+## Updating
+
+```bash
+git pull
+uv sync --no-dev          # or, with Docker: docker compose up -d --build
+```
+
+Then restart the app. Data and settings are kept: on start, the database is upgraded in
+place (changes only ever add to it), and a daily backup is in `data/backups/`.
+
+Copies don't need to be updated together. Each copy shows its version in Settings, and
+sync between different versions keeps working:
+
+- The receiving copy accepts changes from older and newer senders. It ignores fields and
+  history entries it doesn't know, and fills in fields an older sender leaves out.
+- If a change ever makes an old copy incompatible, Settings on that copy says **Update
+  needed**. Its changes are kept and sent once it's updated. Otherwise updating is optional.
+
 ## Sync between two copies (optional)
 
 Two copies can be linked, for example one on a work computer and one on a home server, so

@@ -22,7 +22,7 @@ import re
 import urllib.error
 import urllib.request
 
-from . import db, items
+from . import __version__, db, items
 
 log = logging.getLogger("taskmaster.sync")
 
@@ -31,6 +31,17 @@ SYNC_URL = os.environ.get("TASKMASTER_SYNC_URL", "").rstrip("/")
 SYNC_HOST = os.environ.get("TASKMASTER_SYNC_HOST", "")  # Host header, when calling by IP
 SYNC_EVERY = int(os.environ.get("TASKMASTER_SYNC_EVERY", "300"))
 BATCH = 500
+
+# Compatibility between copies running different versions (e.g. a work laptop that is
+# updated rarely). Rules, so either side can lag behind:
+# - The receiver accepts any payload from a sender with protocol >= MIN_SENDER_PROTOCOL.
+#   It ignores fields and event types it doesn't know, and fills in missing optional fields.
+# - The sender refuses to push to a receiver with protocol < MIN_RECEIVER_PROTOCOL.
+# - Bump PROTOCOL only for a change the other side must understand; raise a MIN_ only when
+#   an old peer would otherwise store wrong data. Both appear in Settings as "update needed".
+PROTOCOL = 1
+MIN_SENDER_PROTOCOL = 1
+MIN_RECEIVER_PROTOCOL = 1
 
 # The only item fields that ever leave the work copy.
 BARE_ITEM = ("id", "area", "status", "size", "due", "park_until", "reopen_count",
@@ -51,6 +62,17 @@ class Unauthorized(Exception):
 
 class NotConfigured(Exception):
     pass
+
+
+class UpgradeRequired(Exception):
+    pass
+
+
+def version_tuple(v) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split(".")[:3])
+    except ValueError:
+        return (0,)
 
 
 def receives() -> bool:
@@ -80,6 +102,9 @@ def status(conn, origin: str) -> dict:
         "last_event_id": st.get("last_event_id", 0),
         "last_deleted_id": st.get("last_deleted_id", 0),
         "last_push_at": st.get("last_push_at"),
+        "version": __version__,
+        "protocol": PROTOCOL,
+        "min_protocol": MIN_SENDER_PROTOCOL,
     }
 
 
@@ -87,8 +112,17 @@ def _bad(msg):
     raise items.Invalid(msg)
 
 
+# Fields an older or newer sender may leave out, and what they mean when missing.
+ITEM_DEFAULTS = {"size": "", "due": None, "park_until": None, "reopen_count": 0,
+                 "load_at_intake": 0, "load_at_intake_area": 0, "first_delivered_at": None,
+                 "delivered_at": None, "closed_at": None}
+
+
 def _check_item(it: dict) -> dict:
-    out = {k: it.get(k) for k in BARE_ITEM}  # anything else in the payload is ignored
+    if not isinstance(it, dict):
+        _bad("each item must be an object")
+    # Anything else in the payload is ignored; missing optional fields get their defaults.
+    out = {k: it.get(k, ITEM_DEFAULTS.get(k)) for k in BARE_ITEM}
     if not isinstance(out["id"], str) or not HEX.fullmatch(out["id"]):
         _bad("item id must be 32 hex characters")
     if out["status"] not in items.STATUSES:
@@ -113,7 +147,10 @@ def _check_item(it: dict) -> dict:
     return out
 
 
-def _check_event(e: dict) -> dict:
+def _check_event(e: dict) -> dict | None:
+    """The event, validated; None for an event this version doesn't know (skipped)."""
+    if not isinstance(e, dict):
+        _bad("each event must be an object")
     out = {k: e.get(k) for k in BARE_EVENT}
     if not isinstance(out["id"], int) or out["id"] < 1:
         _bad("event id must be a positive integer")
@@ -121,11 +158,13 @@ def _check_event(e: dict) -> dict:
         _bad("invalid event item_id")
     if not isinstance(out["at"], str) or not TS.fullmatch(out["at"]):
         _bad("invalid event time")
+    if not isinstance(out["type"], str) or not re.fullmatch(r"[a-z_]{1,32}", out["type"]):
+        _bad("invalid event type")
     if out["type"] not in EVENT_TYPES:
-        _bad(f"invalid event type {out['type']!r}")
+        return None  # from a newer sender: not used by this version's stats
     for k in ("from_status", "to_status"):
         if out[k] is not None and out[k] not in items.STATUSES:
-            _bad(f"invalid {k}")
+            return None
     return out
 
 
@@ -135,13 +174,21 @@ def receive(conn, payload: dict, sender_ip: str = "") -> dict:
         _bad("origin must be the sender's instance name")
     if origin == db.INSTANCE:
         _bad("A copy cannot sync to itself.")
+    protocol = payload.get("protocol", 1)  # senders before 0.2.0 didn't send it
+    if not isinstance(protocol, int) or protocol < MIN_SENDER_PROTOCOL:
+        raise UpgradeRequired(
+            f"The sending copy is too old for this copy (version {__version__}). "
+            "Update the sending copy: git pull, uv sync, then restart it.")
     raw_items = payload.get("items") or []
     raw_events = payload.get("events") or []
     raw_deleted = payload.get("deleted") or []
     if len(raw_items) > 2 * BATCH or len(raw_events) > 2 * BATCH or len(raw_deleted) > 2 * BATCH:
         _bad("Too many records in one push; send them in batches.")
     new_items = [_check_item(i) for i in raw_items]
-    new_events = [_check_event(e) for e in raw_events]
+    new_events = []
+    for e in raw_events:
+        checked = _check_event(e)
+        new_events.append(checked or {"id": e["id"], "skip": True})
     deleted = []
     for d in raw_deleted:
         if not isinstance(d.get("id"), int) or not HEX.fullmatch(str(d.get("item_id", ""))):
@@ -175,6 +222,10 @@ def receive(conn, payload: dict, sender_ip: str = "") -> dict:
 
     last_ev = st["last_event_id"]
     for e in sorted(new_events, key=lambda e: e["id"]):
+        if e.get("skip"):
+            counts["skipped_events"] += 1
+            last_ev = max(last_ev, e["id"])
+            continue
         known = conn.execute("SELECT origin FROM items WHERE id = ?", (e["item_id"],)).fetchone()
         if not known or known["origin"] != origin:
             counts["skipped_events"] += 1  # item deleted on the sender since; its tombstone follows
@@ -196,6 +247,7 @@ def receive(conn, payload: dict, sender_ip: str = "") -> dict:
     db.set_meta(conn, _state_key(origin), {
         "last_event_id": last_ev, "last_deleted_id": last_del,
         "last_push_at": db.now(), "from": sender_ip,
+        "version": str(payload.get("version") or "")[:20] or None, "protocol": protocol,
     })
     conn.commit()
     return {**counts, "last_event_id": last_ev, "last_deleted_id": last_del}
@@ -236,7 +288,8 @@ def outgoing(conn, after_event: int, after_deleted: int) -> dict:
         (db.INSTANCE, *ids))] if ids else []
     deleted = [dict(r) for r in conn.execute(
         "SELECT id, item_id FROM sync_deleted WHERE id > ? ORDER BY id LIMIT ?", (after_deleted, BATCH))]
-    return {"origin": db.INSTANCE, "items": found, "events": events, "deleted": deleted}
+    return {"origin": db.INSTANCE, "protocol": PROTOCOL, "version": __version__,
+            "items": found, "events": events, "deleted": deleted}
 
 
 def push_once(conn) -> dict:
@@ -244,6 +297,18 @@ def push_once(conn) -> dict:
         raise NotConfigured("set TASKMASTER_SYNC_URL and TASKMASTER_SYNC_TOKEN to sync")
     sent = {"events": 0, "items": 0, "deleted": 0}
     st = _call("GET", f"/status?origin={db.INSTANCE}")
+    their_version = st.get("version")  # receivers before 0.2.0 don't say
+    their_protocol = st.get("protocol", 1)
+    db.set_meta(conn, "sync_out", {**db.get_meta(conn, "sync_out", {}),
+                                   "receiver_version": their_version})
+    if their_protocol < MIN_RECEIVER_PROTOCOL:
+        raise UpgradeRequired(
+            f"The receiving copy (version {their_version or 'before 0.2.0'}) is too old for this "
+            "copy. Update the receiving copy.")
+    if st.get("min_protocol", 1) > PROTOCOL:
+        raise UpgradeRequired(
+            f"The receiving copy (version {their_version}) needs a newer version of this copy. "
+            "Update this copy: git pull, uv sync, then restart it.")
     cur_ev, cur_del = st["last_event_id"], st["last_deleted_id"]
     while True:
         batch = outgoing(conn, cur_ev, cur_del)
@@ -258,14 +323,17 @@ def push_once(conn) -> dict:
     db.set_meta(conn, "sync_out", {
         **db.get_meta(conn, "sync_out", {}),
         "last_ok_at": db.now(), "last_error": None, "cursor": cur_ev, "last_sent": sent,
+        "update_required": False,
     })
     conn.commit()
     return sent
 
 
-def record_error(conn, message: str) -> None:
+def record_error(conn, message: str, update_required: bool = False) -> None:
     db.set_meta(conn, "sync_out", {
         **db.get_meta(conn, "sync_out", {}), "last_error": message, "last_error_at": db.now(),
+        # 426 = the receiver refused this copy's version.
+        "update_required": update_required or message.startswith("426 "),
     })
     conn.commit()
 
@@ -277,15 +345,26 @@ def outbox(conn) -> dict:
         "SELECT COUNT(*) AS n FROM events WHERE id > ? AND remote_id IS NULL "
         f"AND type IN ({', '.join(repr(t) for t in sorted(EVENT_TYPES))})", (cursor,)
     ).fetchone()["n"]
+    rv = st.get("receiver_version")
     return {
+        "version": __version__,
+        "protocol": PROTOCOL,
+        "receiver_version": rv,
+        "receiver_newer": bool(rv) and version_tuple(rv) > version_tuple(__version__),
+        "update_required": bool(st.get("update_required")),
         "configured": bool(SYNC_URL and TOKEN),
         "url": SYNC_URL,
         "every_seconds": SYNC_EVERY,
         "receives": receives(),
         "pending_changes": pending if SYNC_URL else None,
         **{k: st.get(k) for k in ("last_ok_at", "last_error", "last_error_at", "last_sent")},
-        "received": [
-            {**db.get_meta(conn, r["key"]), "origin": r["key"].split(":", 1)[1]}
-            for r in conn.execute("SELECT key FROM meta WHERE key LIKE 'sync_in:%'")
-        ],
+        "received": [_received(conn, r["key"])
+                     for r in conn.execute("SELECT key FROM meta WHERE key LIKE 'sync_in:%'")],
     }
+
+
+def _received(conn, key) -> dict:
+    st = db.get_meta(conn, key)
+    v = st.get("version")
+    return {**st, "origin": key.split(":", 1)[1],
+            "sender_older": not v or version_tuple(v) < version_tuple(__version__)}

@@ -27,4 +27,10 @@ for what it does. Machine-specific notes, if any, are in `CLAUDE.local.md` (git-
 - Synced items are read-only on the receiver (`items._own`), rankable, and hideable (`meta.hide_synced`, applied via `db.origin_sql`).
 - Pushes are idempotent: events stored with `remote_id = "<origin>:<id>"` (unique). Cursor per origin in `meta sync_in:<origin>`. If a sender's DB is reset, its event ids restart: clear `sync_in:<origin>` on the receiver first.
 - `/api/health` stays unauthenticated and fast (proxies poll it).
+- **Mixed versions must keep working** (a sending copy may be months behind). See the rules at `sync.PROTOCOL`:
+  - The receiver tolerates unknown fields and event types (skips them, cursor moves on) and defaults missing optional item fields (`ITEM_DEFAULTS`). Never make a new field required on the receiver.
+  - New synced fields or event types: add them as optional; old receivers ignore them.
+  - Bump `PROTOCOL` / raise a `MIN_*_PROTOCOL` only when an old peer would store wrong data. That shows "Update needed" in Settings (HTTP 426); say so in the release notes.
+  - DB migrations (`db._migrate`) only add (columns, indexes), are idempotent, and never rewrite data. `tests/test_compat.py` covers an old DB and old/new payloads.
+  - Bump `__version__` (taskmaster/__init__.py) and pyproject `version` together.
 - No login: the app assumes localhost or a private network. Keep it that way in docs and defaults.

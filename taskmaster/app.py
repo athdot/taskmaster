@@ -9,7 +9,7 @@ from fastapi import Body, Depends, FastAPI, Header, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import db, export_md, items, quarter, review, stats, sync
+from . import __version__, db, export_md, items, quarter, review, stats, sync
 
 STATIC = Path(__file__).parent / "static"
 
@@ -32,7 +32,7 @@ def _push():
     try:
         return sync.push_once(conn)
     except Exception as e:  # receiver unreachable: try again later
-        sync.record_error(conn, str(e))
+        sync.record_error(conn, str(e), update_required=isinstance(e, sync.UpgradeRequired))
         raise
     finally:
         conn.close()
@@ -82,6 +82,11 @@ async def invalid(_, exc):
 @app.exception_handler(sync.Unauthorized)
 async def unauthorized(_, exc):
     return JSONResponse({"detail": str(exc)}, status_code=401)
+
+
+@app.exception_handler(sync.UpgradeRequired)
+async def upgrade_required(_, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=426)
 
 
 @app.exception_handler(sync.NotConfigured)
@@ -306,7 +311,7 @@ def export(conn: sqlite3.Connection = Conn):
 @app.get("/api/health")
 def health(conn: sqlite3.Connection = Conn):
     conn.execute("SELECT 1")
-    return {"ok": True, "instance": db.INSTANCE}
+    return {"ok": True, "instance": db.INSTANCE, "version": __version__}
 
 
 # UI ----------------------------------------------------------------------------------------

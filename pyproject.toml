@@ -1,6 +1,6 @@
 [project]
 name = "taskmaster"
-version = "0.1.0"
+version = "0.2.0"
 description = "A self-hosted tracker for work and life: intake, hand-offs, priorities and your own turnaround stats"
 license = "MIT"
 readme = "README.md"
