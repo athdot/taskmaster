@@ -1,0 +1,21 @@
+# Taskmaster: `docker compose up -d --build`, then open http://localhost:8000
+# Machine-specific settings (reverse proxy, networks, labels) go in compose.override.yml,
+# which Compose merges automatically and git ignores.
+name: taskmaster
+
+services:
+  taskmaster:
+    build: .
+    image: taskmaster:local
+    restart: unless-stopped
+    env_file:
+      - path: .env          # optional: TASKMASTER_SYNC_TOKEN etc. (see .env.example)
+        required: false
+    environment:
+      TZ: ${TZ:-UTC}        # what "today" means, e.g. TZ=America/New_York
+      TASKMASTER_INSTANCE: ${TASKMASTER_INSTANCE:-personal}
+    ports:
+      - "127.0.0.1:${TASKMASTER_PORT:-8000}:8000"   # localhost only: there is no login
+    volumes:
+      - ./data:/data
+    mem_limit: 192m

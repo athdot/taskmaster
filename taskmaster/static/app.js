@@ -1,0 +1,883 @@
+// Taskmaster UI: one page, hash routes, no build step.
+
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+const view = $("#view");
+// A view that finishes loading after you moved on must not draw over the new page.
+const gone = (h) => h !== location.hash;
+
+let S = null; // settings from the server
+let area = localStorage.getItem("tm-area") || "";
+
+// Helpers ----------------------------------------------------------------------------------
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || res.statusText);
+  return data;
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+const STATUS_LABEL = {
+  inbox: "Inbox", active: "On me", waiting: "Waiting", parked: "Parked", delivered: "Delivered", dropped: "Dropped",
+};
+
+function when(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const days = Math.floor((startOfDay(new Date()) - startOfDay(d)) / 864e5);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (days === 0) return `today ${time}`;
+  if (days === 1) return `yesterday ${time}`;
+  if (days < 7) return `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
+  return d.toLocaleDateString([], { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+}
+function localDay(ts) { return new Date(ts).toLocaleDateString("en-CA"); } // YYYY-MM-DD, local
+function todayStr() { return new Date().toLocaleDateString("en-CA"); }
+// What can have happened to an item, for past milestones.
+const MILESTONE = [
+  ["delivered", "Delivered"], ["waiting", "Handed off to…"], ["active", "On me (started / ball's back / reopened)"],
+  ["parked", "Parked"], ["dropped", "Dropped"], ["note", "Note"],
+];
+const MILESTONE_HINT = { waiting: "Who has it", note: "The note", parked: "Why it was set aside", dropped: "Why it was dropped" };
+function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+function dayStr(iso) {
+  if (!iso) return "";
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+}
+function daysUntil(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return Math.round((new Date(y, m - 1, d) - startOfDay(new Date())) / 864e5);
+}
+function plural(n, w) { return `${n} ${w}${n === 1 ? "" : "s"}`; }
+function fmtDays(x) {
+  if (x == null) return "–";
+  if (x < 1) return `${Math.round(x * 24)}h`;
+  return `${x.toFixed(1)}d`;
+}
+function areaColor(name) {
+  const i = S.areas.indexOf(name);
+  return i >= 0 && i < 8 ? `var(--a${i})` : "var(--text-2)";
+}
+function areaTag(name) { return `<span><span class="dot" style="background:${areaColor(name)}"></span>${esc(name)}</span>`; }
+function plusDays(n) {
+  const d = new Date(); d.setDate(d.getDate() + n);
+  return d.toLocaleDateString("en-CA");
+}
+
+let toastTimer;
+function toast(html, { ms = 3500, keep = false } = {}) {
+  const t = $("#toast");
+  t.innerHTML = html;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  if (!keep) toastTimer = setTimeout(() => t.classList.remove("show"), ms);
+  return t;
+}
+function hideToast() { $("#toast").classList.remove("show"); }
+function fail(e) { toast(`⚠ ${esc(e.message || e)}`, { ms: 5000 }); }
+
+// A small form dialog. fields: [{name, label, type, value, required, options}]
+function ask(title, fields, okLabel = "OK") {
+  return new Promise((resolve) => {
+    const dlg = $("#ask");
+    $("#ask-title").textContent = title;
+    $("#ask-error").textContent = "";
+    $("#ask-ok").textContent = okLabel;
+    $("#ask-body").innerHTML = fields.map((f) => {
+      const req = f.required ? "required" : "";
+      if (f.type === "textarea") return `<label>${esc(f.label)}<textarea name="${f.name}" rows="3" ${req}>${esc(f.value || "")}</textarea></label>`;
+      if (f.type === "select") return `<label ${f.when ? `data-when="${f.when}"` : ""}>${esc(f.label)}<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${v}" ${v === f.value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+      if (f.type === "choices") return `<div class="btns" style="margin-bottom:.6rem">${f.options.map(([v, l]) => `<button type="button" class="small" data-fill="${f.target}" data-v="${v}">${esc(l)}</button>`).join("")}</div>`;
+      return `<label ${f.when ? `data-when="${f.when}"` : ""}>${esc(f.label)}<input name="${f.name}" type="${f.type || "text"}" value="${esc(f.value || "")}" ${req} ${f.max ? `max="${f.max}"` : ""} ${f.list ? `list="${f.list}"` : ""} autocomplete="off"></label>`;
+    }).join("");
+    // Fields shown only for some values of a select: when="select-name=value1,value2"
+    const sync = () => $$("[data-when]", dlg).forEach((l) => {
+      const [n, vs] = l.dataset.when.split("=");
+      l.hidden = !vs.split(",").includes($(`[name=${n}]`, dlg)?.value);
+    });
+    $$("select", $("#ask-body")).forEach((sel) => sel.onchange = sync);
+    sync();
+    $$("[data-fill]", dlg).forEach((b) => b.onclick = () => { $(`[name=${b.dataset.fill}]`, dlg).value = b.dataset.v; });
+    const form = $("#ask-form");
+    const done = (v) => { dlg.close(); form.onsubmit = null; resolve(v); };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      done(Object.fromEntries(new FormData(form)));
+    };
+    $("#ask-cancel").onclick = () => done(null);
+    dlg.oncancel = () => resolve(null);
+    dlg.showModal();
+    $("input, textarea", $("#ask-body"))?.focus();
+  });
+}
+
+// Status changes ---------------------------------------------------------------------------
+
+async function changeStatus(item, status) {
+  let body = { status };
+  if (status === "waiting") {
+    const r = await ask(`Hand off: who has the ball?`, [
+      { name: "waiting_on", label: "Waiting on", required: true, list: "people", value: item.requester || "" },
+      { name: "reason", label: "What are you waiting for? (optional)", type: "textarea" },
+    ], "Hand off");
+    if (!r) return null;
+    body = { ...body, ...r };
+  } else if (status === "parked") {
+    const r = await ask("Park it (on purpose)", [
+      { name: "reason", label: "Why is it being set aside?", type: "textarea", required: true },
+      { type: "choices", target: "park_until", options: [[plusDays(7), "1 week"], [plusDays(14), "2 weeks"], [plusDays(30), "1 month"], [plusDays(90), "3 months"]] },
+      { name: "park_until", label: "Look at it again on", type: "date", required: true, value: plusDays(14) },
+    ], "Park");
+    if (!r) return null;
+    body = { ...body, ...r };
+  } else if (status === "dropped") {
+    const r = await ask("Drop it", [{ name: "reason", label: "Why are you dropping it?", type: "textarea", required: true }], "Drop");
+    if (!r) return null;
+    body = { ...body, ...r };
+  } else if (item.status === "delivered") {
+    const r = await ask("Reopen", [{ name: "reason", label: "What came back? (optional)", type: "textarea" }], "Reopen");
+    if (!r) return null;
+    body = { ...body, ...r };
+  }
+  try {
+    const out = await api("POST", `/api/items/${item.id}/status`, body);
+    toast(`${esc(item.title)} → ${STATUS_LABEL[status]}`);
+    return out;
+  } catch (e) { fail(e); return null; }
+}
+
+function actionsFor(item) {
+  const a = [];
+  const s = item.status;
+  if (s === "inbox" || s === "parked" || s === "waiting") a.push(["active", s === "waiting" ? "Ball's back" : "Start"]);
+  if (s === "active" || s === "inbox") a.push(["waiting", "Hand off…"]);
+  if (s === "waiting") a.push(["waiting", "Waiting on someone else…"]);
+  if (s === "active" || s === "waiting") a.push(["delivered", "Delivered"]);
+  if (s !== "parked" && s !== "delivered" && s !== "dropped") a.push(["parked", "Park…"]);
+  if (s === "delivered") a.push(["active", "Reopen"]);
+  if (s === "dropped") a.push(["inbox", "Back to inbox"]);
+  if (s !== "dropped" && s !== "delivered") a.push(["dropped", "Drop…"]);
+  return a;
+}
+
+// Cards ------------------------------------------------------------------------------------
+
+function card(it, { drag = false, quick = true } = {}) {
+  const sub = [];
+  if (!area) sub.push(areaTag(it.area));
+  if (it.status === "waiting") sub.push(`<span>⏳ ${esc(it.waiting_on || "someone")} · ${plural(it.waiting_days ?? 0, "day")}</span>`);
+  if (it.requester) sub.push(`<span>from ${esc(it.requester)}</span>`);
+  if (it.size) sub.push(`<span>${esc(it.size)}</span>`);
+  if (it.due) {
+    const n = daysUntil(it.due);
+    const txt = n < 0 ? `overdue ${-n}d` : n === 0 ? "due today" : `due ${dayStr(it.due)}`;
+    sub.push(`<span class="${n <= 1 ? "flag due" : ""}">${txt}</span>`);
+  }
+  if (it.status === "parked") sub.push(`<span>back ${dayStr(it.park_until)}</span>`);
+  if (it.steps?.total) sub.push(`<span>${it.steps.done}/${it.steps.total} steps</span>`);
+  if (it.stale) sub.push(`<span class="flag stale">${it.status === "waiting" ? "follow up" : "no update"} ${it.idle_days}d</span>`);
+  else if (["active", "waiting", "inbox"].includes(it.status)) sub.push(`<span>updated ${it.idle_days === 0 ? "today" : it.idle_days + "d ago"}</span>`);
+  if (it.reopen_count) sub.push(`<span>reopened ×${it.reopen_count}</span>`);
+  const note = it.last_note ? `<div class="note">“${esc(it.last_note.detail.slice(0, 140))}${it.last_note.detail.length > 140 ? "…" : ""}”</div>` : "";
+  const synced = it.origin !== S.instance;
+  if (synced) sub.unshift(`<span title="Synced from the ${esc(it.origin)} copy">🔒 ${esc(it.origin)} copy</span>`);
+  let q = "";
+  if (quick && !synced) {
+    if (it.status === "inbox") q = `<button class="small" data-act="active" title="Start">Start</button>`;
+    else if (it.status === "waiting") q = `<button class="small" data-act="active" title="They got back to you">Back</button>`;
+    else if (it.status === "active") q = `<button class="small" data-act="note" title="Add a note">Note</button>`;
+    else if (it.status === "parked") q = `<button class="small" data-act="active">Resume</button>`;
+  }
+  return `<li class="card" data-id="${it.id}">
+    ${drag ? `<span class="handle" title="Drag to re-rank" aria-label="Drag to re-rank">⋮⋮</span>` : ""}
+    ${it.position && drag ? `<span class="pos">${it.position}</span>` : ""}
+    <div class="body"><a class="title" href="#/item/${it.id}">${esc(it.title)}</a>
+      <div class="sub">${sub.join("")}</div>${note}</div>
+    ${q ? `<div class="quick">${q}</div>` : ""}
+  </li>`;
+}
+
+function wireCards(root, items, refresh) {
+  const byId = Object.fromEntries(items.map((i) => [i.id, i]));
+  $$("[data-act]", root).forEach((b) => {
+    b.onclick = async (e) => {
+      e.preventDefault();
+      const it = byId[b.closest(".card").dataset.id];
+      if (b.dataset.act === "note") {
+        const r = await ask(`Note on “${it.title}”`, [{ name: "text", label: "Where it stands", type: "textarea", required: true }], "Save");
+        if (!r) return;
+        try { await api("POST", `/api/items/${it.id}/notes`, r); toast("Noted"); } catch (err) { return fail(err); }
+      } else if (!(await changeStatus(it, b.dataset.act))) return;
+      refresh();
+    };
+  });
+}
+
+// Drag to re-rank (pointer events: mouse and touch).
+function enableDrag(list, refresh) {
+  $$(".handle", list).forEach((h) => {
+    h.onpointerdown = (e) => {
+      const li = h.closest(".card");
+      e.preventDefault();
+      h.setPointerCapture(e.pointerId);
+      const rect = li.getBoundingClientRect();
+      const ph = document.createElement("li");
+      ph.className = "card placeholder";
+      ph.style.height = rect.height + "px";
+      li.after(ph);
+      li.classList.add("dragging");
+      li.style.width = rect.width + "px";
+      li.style.position = "fixed";
+      li.style.left = rect.left + "px";
+      const offset = e.clientY - rect.top;
+      const startIdx = $$(".card:not(.dragging)", list).indexOf(ph);
+      const moveTo = (y) => {
+        li.style.top = y - offset + "px";
+        const others = $$(".card:not(.dragging):not(.placeholder)", list);
+        let placed = false;
+        for (const o of others) {
+          const r = o.getBoundingClientRect();
+          if (y < r.top + r.height / 2) { o.before(ph); placed = true; break; }
+        }
+        if (!placed && others.length) others[others.length - 1].after(ph);
+      };
+      moveTo(e.clientY);
+      h.onpointermove = (ev) => moveTo(ev.clientY);
+      h.onpointerup = h.onpointercancel = async () => {
+        h.onpointermove = h.onpointerup = h.onpointercancel = null;
+        const endIdx = $$(".card:not(.dragging)", list).indexOf(ph);
+        ph.replaceWith(li);
+        li.classList.remove("dragging");
+        li.style.cssText = "";
+        if (endIdx === startIdx) return;
+        const prev = li.previousElementSibling?.dataset.id;
+        const next = li.nextElementSibling?.dataset.id;
+        try {
+          const moved = await api("POST", `/api/items/${li.dataset.id}/move`, { before_id: prev, after_id: next });
+          askRankReason(moved.id);
+          refresh();
+        } catch (err) { fail(err); refresh(); }
+      };
+    };
+  });
+}
+
+function askRankReason(id) {
+  const t = toast(`Moved. Why? <input id="why" placeholder="optional, shows in the sync report"><button id="why-ok">Save</button><button id="why-x" aria-label="Dismiss">✕</button>`, { keep: true });
+  const input = $("#why", t);
+  const save = async () => {
+    const reason = input.value.trim();
+    hideToast();
+    if (reason) await api("POST", `/api/items/${id}/rank-reason`, { reason }).catch(fail);
+  };
+  $("#why-ok", t).onclick = save;
+  input.onkeydown = (e) => { if (e.key === "Enter") save(); if (e.key === "Escape") hideToast(); };
+  $("#why-x", t).onclick = hideToast;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { if (document.activeElement !== input) hideToast(); }, 12000);
+}
+
+// Views ------------------------------------------------------------------------------------
+
+const q = () => (area ? `?area=${encodeURIComponent(area)}` : "");
+
+async function viewNow() {
+  const h0 = location.hash;
+  const b = await api("GET", "/api/board" + q());
+  if (gone(h0)) return;
+  const alerts = [];
+  if (b.parked_back.length) alerts.push(`<div class="alert">↩ ${plural(b.parked_back.length, "parked item")} came back today: ${b.parked_back.map((i) => `<a href="#/item/${i.id}">${esc(i.title)}</a>`).join(", ")}. Decide: resume, park again, or drop.</div>`);
+  const stale = [...b.active, ...b.waiting].filter((i) => i.stale);
+  if (stale.length) alerts.push(`<div class="alert">${plural(stale.length, "item")} without an update for a while. <a href="#/review">Review</a></div>`);
+  const overdue = b.due_soon.filter((i) => daysUntil(i.due) < 0);
+  if (overdue.length) alerts.push(`<div class="alert">${plural(overdue.length, "item")} past due: ${overdue.map((i) => `<a href="#/item/${i.id}">${esc(i.title)}</a>`).join(", ")}</div>`);
+
+  view.innerHTML = `
+    <div class="alerts">${alerts.join("")}</div>
+    <div class="board">
+      <section class="col">
+        <h2>On me <span class="muted">${b.active.length} · drag ⋮⋮ to rank</span></h2>
+        <ul class="list" id="active-list">${b.active.map((i) => card(i, { drag: true })).join("") || `<li class="empty">Nothing on you. Start something from the inbox.</li>`}</ul>
+      </section>
+      <section class="col">
+        <h2>Waiting on others <span class="muted">${b.waiting.length}</span></h2>
+        <ul class="list">${b.waiting.map((i) => card(i)).join("") || `<li class="empty">No one has your ball.</li>`}</ul>
+      </section>
+      <section class="col">
+        <h2>Inbox <span class="muted">${b.inbox.length} to sort</span></h2>
+        <ul class="list">${b.inbox.map((i) => card(i)).join("") || `<li class="empty">Inbox zero. New requests land here (press N).</li>`}</ul>
+      </section>
+    </div>`;
+  const all = [...b.active, ...b.waiting, ...b.inbox, ...b.parked_back];
+  wireCards(view, all, viewNow);
+  enableDrag($("#active-list"), viewNow);
+}
+
+async function viewItem(id) {
+  let it;
+  const h0 = location.hash;
+  try { it = await api("GET", `/api/items/${id}`); } catch (e) { view.innerHTML = `<p>Not found. <a href="#/">Back</a></p>`; return; }
+  if (gone(h0)) return;
+  const m = it.metrics;
+  const ev = it.events.map((e) => `<li><div class="when">${e.meta?.backdated ? dayStr(localDay(e.at)) : when(e.at)}</div><div class="what">${eventText(e)}${e.meta?.backdated ? ` <span class="muted">· logged later</span>` : ""}</div></li>`).join("");
+  const opt = (list, v) => list.map((x) => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("");
+  if (it.origin !== S.instance) {
+    // Synced from another copy: bare and read-only here.
+    view.innerHTML = `
+      <p class="no-print"><a href="javascript:history.back()">← Back</a></p>
+      <div class="item-head"><h1>${esc(it.title)}</h1>
+        <span class="status-pill s-${it.status}">${STATUS_LABEL[it.status]}${it.position ? " · #" + it.position : ""}</span></div>
+      <div class="alert" style="margin-bottom:1rem">🔒 From the <b>${esc(it.origin)}</b> copy. Only the outline is synced (area, status, size, dates), never the title or notes. Change it there. You can still drag it in your ranking here.</div>
+      <div class="grid2">
+        <div class="panel"><h3>History</h3><ul class="timeline">${ev}</ul></div>
+        <div class="panel"><h3>Numbers</h3><dl class="kv">
+          <dt>Area</dt><dd>${areaTag(it.area)}</dd>
+          ${it.size ? `<dt>Size</dt><dd>${esc(it.size)}</dd>` : ""}
+          ${it.due ? `<dt>Due</dt><dd>${dayStr(it.due)}</dd>` : ""}
+          ${it.park_until ? `<dt>Parked until</dt><dd>${dayStr(it.park_until)}</dd>` : ""}
+          <dt>Came in</dt><dd>${when(it.created_at)}</dd>
+          ${it.first_delivered_at ? `<dt>First delivered</dt><dd>${when(it.first_delivered_at)} (${fmtDays(m.turnaround_days)})</dd>` : ""}
+          <dt>Time on me</dt><dd>${fmtDays(m.on_me_days)}</dd>
+          <dt>Waiting on others</dt><dd>${fmtDays(m.waiting_days)}</dd>
+          <dt>Reopened</dt><dd>${it.reopen_count}×</dd>
+        </dl></div>
+      </div>`;
+    return;
+  }
+  view.innerHTML = `
+    <p class="no-print"><a href="javascript:history.back()">← Back</a></p>
+    <div class="item-head">
+      <h1 id="title" contenteditable="plaintext-only" spellcheck="true" title="Click to edit">${esc(it.title)}</h1>
+      <span class="status-pill s-${it.status}">${STATUS_LABEL[it.status]}${it.status === "waiting" ? " on " + esc(it.waiting_on) : ""}${it.position ? " · #" + it.position : ""}</span>
+    </div>
+    ${it.status === "parked" ? `<div class="alert" style="margin-bottom:1rem">Parked until ${dayStr(it.park_until)}: ${esc(it.park_reason)}</div>` : ""}
+    <div class="btns" style="margin-bottom:1rem">${actionsFor(it).map(([s, l]) => `<button data-status="${s}" class="${s === "delivered" ? "primary" : ""}">${l}</button>`).join("")}</div>
+    <div class="grid2">
+      <div>
+        <div class="panel">
+          <h3>Add a note</h3>
+          <form id="note-form"><textarea name="text" rows="3" placeholder="Where it stands: committed part of it, blocked on…, sent v1…" required></textarea>
+          <div class="actions"><button class="primary">Save note</button></div></form>
+        </div>
+        <div class="panel">
+          <h3>Steps</h3>
+          <ul class="steps">${it.checklist.map((c) => `<li class="${c.done ? "done" : ""}" data-cid="${c.id}"><input type="checkbox" ${c.done ? "checked" : ""} aria-label="done"><span>${esc(c.text)}</span><button class="link x" title="Remove">✕</button></li>`).join("")}</ul>
+          <form id="step-form" class="row"><input name="text" placeholder="Add a step" required style="flex:3"><button style="flex:0 0 auto">Add</button></form>
+        </div>
+        <div class="panel"><h3 class="split">History <button class="small" id="past-ms" title="Add something that already happened">+ Past milestone</button></h3><ul class="timeline">${ev}</ul></div>
+      </div>
+      <div>
+        <div class="panel">
+          <h3>Details</h3>
+          <form id="edit-form">
+            <label>Description<textarea name="description" rows="3">${esc(it.description)}</textarea></label>
+            <div class="row">
+              <label>Area<select name="area">${opt(S.areas.includes(it.area) ? S.areas : [...S.areas, it.area], it.area)}</select></label>
+              <label>Size<select name="size"><option value="">–</option>${opt(S.sizes, it.size)}</select></label>
+            </div>
+            <div class="row">
+              <label>Who asked<input name="requester" value="${esc(it.requester)}" list="people"></label>
+              <label>Came in by<select name="source"><option value="">–</option>${opt(S.sources, it.source)}</select></label>
+            </div>
+            <div class="row">
+              <label>Came in<input type="date" name="came_in" value="${localDay(it.created_at)}" max="${todayStr()}"></label>
+              <label>Due <span class="hint">optional</span><input type="date" name="due" value="${it.due || ""}"></label>
+            </div>
+            <div class="row">
+              <label>Nudge after (days)<input type="number" min="1" name="nudge_days" value="${it.nudge_days || ""}" placeholder="${it.nudge_after ?? ""} (default)"></label>
+            </div>
+            <div class="actions"><button class="primary">Save</button></div>
+          </form>
+        </div>
+        <div class="panel">
+          <h3>Numbers</h3>
+          <dl class="kv">
+            <dt>Came in</dt><dd>${when(it.created_at)}${it.load_at_intake ? ` · ${it.load_at_intake} other items open` : ""}</dd>
+            ${it.first_delivered_at ? `<dt>First delivered</dt><dd>${when(it.first_delivered_at)} (${fmtDays(m.turnaround_days)})</dd>` : ""}
+            <dt>Time on me</dt><dd>${fmtDays(m.on_me_days)}</dd>
+            <dt>Waiting on others</dt><dd>${fmtDays(m.waiting_days)}</dd>
+            ${m.parked_days ? `<dt>Parked</dt><dd>${fmtDays(m.parked_days)}</dd>` : ""}
+            <dt>Reopened</dt><dd>${it.reopen_count}×</dd>
+            <dt>Last update</dt><dd>${it.idle_days === 0 ? "today" : it.idle_days + " days ago"}</dd>
+          </dl>
+        </div>
+        <p class="no-print"><button class="link danger" id="del">Delete this item</button> <span class="muted">(Drop keeps it in your stats; delete removes it.)</span></p>
+      </div>
+    </div>`;
+
+  const reload = () => viewItem(id);
+  $$("[data-status]").forEach((b) => b.onclick = async () => { if (await changeStatus(it, b.dataset.status)) reload(); });
+  const title = $("#title");
+  title.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); title.blur(); } };
+  title.onblur = async () => {
+    const t = title.textContent.trim();
+    if (t && t !== it.title) { await api("PATCH", `/api/items/${id}`, { title: t }).catch(fail); toast("Renamed"); }
+    else title.textContent = it.title;
+  };
+  $("#note-form").onsubmit = async (e) => {
+    e.preventDefault();
+    await api("POST", `/api/items/${id}/notes`, Object.fromEntries(new FormData(e.target))).then(reload, fail);
+  };
+  $("#step-form").onsubmit = async (e) => {
+    e.preventDefault();
+    await api("POST", `/api/items/${id}/checklist`, Object.fromEntries(new FormData(e.target))).then(reload, fail);
+  };
+  $$(".steps li").forEach((li) => {
+    $("input", li).onchange = (e) => api("PATCH", `/api/items/${id}/checklist/${li.dataset.cid}`, { done: e.target.checked }).then(reload, fail);
+    $(".x", li).onclick = () => api("DELETE", `/api/items/${id}/checklist/${li.dataset.cid}`).then(reload, fail);
+  });
+  $("#edit-form").onsubmit = async (e) => {
+    e.preventDefault();
+    await api("PATCH", `/api/items/${id}`, Object.fromEntries(new FormData(e.target))).then(() => { toast("Saved"); reload(); }, fail);
+  };
+  $("#past-ms").onclick = async () => {
+    const r = await ask("Add a past milestone", [
+      { name: "status", label: "What happened", type: "select", options: MILESTONE, value: "delivered" },
+      { name: "date", label: "On", type: "date", required: true, value: todayStr(), max: todayStr() },
+      { name: "time", label: "At (optional)", type: "time" },
+      { name: "waiting_on", label: "Handed to", list: "people", when: "status=waiting" },
+      { name: "reason", label: "Why / what (optional for most)", type: "textarea" },
+      { name: "park_until", label: "Look at it again on (if it's still parked)", type: "date", when: "status=parked" },
+    ], "Add");
+    if (!r) return;
+    const body = { status: r.status, at: r.time ? `${r.date}T${r.time}` : r.date, waiting_on: r.waiting_on, reason: r.reason, park_until: r.park_until || null };
+    await api("POST", `/api/items/${id}/milestones`, body).then(() => { toast("Milestone added"); reload(); }, fail);
+  };
+  $("#del").onclick = async () => {
+    if (!confirm(`Delete “${it.title}” and its history? This can't be undone. (Drop keeps it in your stats.)`)) return;
+    await api("DELETE", `/api/items/${id}`).then(() => { toast("Deleted"); location.hash = "#/"; }, fail);
+  };
+}
+
+function eventText(e) {
+  const d = e.detail ? `: ${esc(e.detail)}` : "";
+  switch (e.type) {
+    case "created": return `<b>Came in</b> (${STATUS_LABEL[e.to_status]})${e.meta?.load ? `, ${e.meta.load} other items open` : ""}`;
+    case "note": return e.detail ? `📝 ${esc(e.detail)}` : "📝 Note added";
+    case "step": return e.detail ? `✓ Step done: ${esc(e.detail)}` : "✓ Step done";
+    case "rank": return e.meta.from ? `<b>Re-ranked</b> #${e.meta.from} → #${e.meta.to}${d}` : `<b>Re-ranked</b>${d}`;
+    case "reopened": return `<b>Reopened</b>${d}`;
+    case "edit": if (!Object.keys(e.meta).length) return "Edited";
+      return `Edited ${Object.keys(e.meta).map((k) => `${k}${k === "description" ? "" : ` → “${esc(e.meta[k].to ?? "")}”`}`).join(", ")}`;
+    case "status":
+      if (e.to_status === "waiting") return `<b>Handed off</b>${e.meta.waiting_on ? " to " + esc(e.meta.waiting_on) : ""}${d}`;
+      if (e.to_status === "parked") return `<b>Parked</b>${e.meta.park_until ? " until " + dayStr(e.meta.park_until) : ""}${d}`;
+      if (e.from_status === "waiting" && e.to_status === "active") return `<b>Ball's back</b>${d}`;
+      return `<b>${STATUS_LABEL[e.to_status]}</b>${d}`;
+    default: return esc(e.type) + d;
+  }
+}
+
+async function viewReview() {
+  const h0 = location.hash;
+  const r = await api("GET", "/api/review" + q());
+  if (gone(h0)) return;
+  const section = (title, hint, rows) => rows.length ? `<section class="panel"><h2>${title} <span class="muted">${rows.length}</span></h2><p class="muted">${hint}</p><ul class="list">${rows.map((i) => card(i)).join("")}</ul></section>` : "";
+  view.innerHTML = `
+    <h1>Weekly review</h1>
+    <p class="muted">${r.last_review_at ? `Last review ${when(r.last_review_at)}.` : "First review."} Go through each section and make a decision on every item.</p>
+    ${section("Came back from parking", "Resume it, park it again with a new date, or drop it.", r.parked_back)}
+    ${section("Inbox", "Start, hand off, park or drop each one.", r.inbox)}
+    ${section("Gone quiet", "On you with no note in a while. Add a note, re-rank, or park it.", r.stale)}
+    ${section("Follow up", "Waiting a while. Nudge them, or take the ball back.", r.follow_up)}
+    ${section("Due in the next 7 days", "", r.due_soon)}
+    ${section("Delivered since last review", "Done. 🎉", r.delivered)}
+    ${section("Parked for later", "For the record: set aside on purpose.", r.parked_later)}
+    ${[r.parked_back, r.inbox, r.stale, r.follow_up, r.due_soon].every((x) => !x.length) ? `<p class="panel">Nothing needs a decision. 👌</p>` : ""}
+    <p><button class="primary" id="reviewed">Mark review done</button></p>`;
+  wireCards(view, [...r.parked_back, ...r.inbox, ...r.stale, ...r.follow_up, ...r.due_soon, ...r.parked_later, ...r.delivered], viewReview);
+  $("#reviewed").onclick = () => api("POST", "/api/review/done").then(() => { toast("Review done"); viewReview(); }, fail);
+}
+
+async function viewReport(params) {
+  const rArea = params.get("area") ?? (S.areas.includes("Work") ? "Work" : area);
+  const since = params.get("since") || "";
+  const qs = new URLSearchParams();
+  if (rArea) qs.set("area", rArea);
+  if (since) qs.set("since", since);
+  const h0 = location.hash;
+  const r = await api("GET", "/api/report?" + qs);
+  if (gone(h0)) return;
+  const prog = (it) => (r.progress[it.id] || []).map((p) => `<div class="sub">· ${esc(p.detail)}</div>`).join("");
+  const li = (it, extra = "") => `<li><a href="#/item/${it.id}">${esc(it.title)}</a>${it.requester ? ` <span class="sub">for ${esc(it.requester)}</span>` : ""}${extra}${prog(it)}</li>`;
+  const list = (rows, f = li) => rows.length ? `<ul>${rows.map((x) => f(x)).join("")}</ul>` : `<p class="muted">None.</p>`;
+  const decision = (d) => {
+    const why = d.detail ? ` — ${esc(d.detail)}` : "";
+    if (d.type === "rank") return `<li>${d.meta.to < d.meta.from ? "⬆" : "⬇"} <b>${esc(d.title)}</b> #${d.meta.from} → #${d.meta.to}${why}</li>`;
+    if (d.type === "reopened") return `<li>↺ <b>${esc(d.title)}</b> reopened${why}</li>`;
+    if (d.to_status === "parked") return `<li>⏸ <b>${esc(d.title)}</b> parked until ${dayStr(d.meta.park_until)}${why}</li>`;
+    return `<li>✕ <b>${esc(d.title)}</b> dropped${why}</li>`;
+  };
+  view.innerHTML = `
+    <div class="filters no-print">
+      <label>Area<select id="r-area"><option value="">All</option>${S.areas.map((a) => `<option ${a === rArea ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></label>
+      <label>Since<input type="date" id="r-since" value="${since || r.since.slice(0, 10)}"></label>
+      <button onclick="window.print()">Print / PDF</button>
+      <button class="primary" id="r-done" title="Next report starts from now">Mark as reported</button>
+    </div>
+    <article class="report panel">
+      <h1>${esc(rArea || "Everything")}: update</h1>
+      <p class="muted">Since ${when(r.since)}${r.last_report_at ? "" : ""} · prepared ${new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p>
+      <section><h2>Delivered (${r.delivered.length})</h2>${list(r.delivered)}</section>
+      <section><h2>In progress, in priority order (${r.active.length})</h2>${r.active.length ? `<ol>${r.active.map((it) => li(it, it.due ? ` <span class="sub">due ${dayStr(it.due)}</span>` : "")).join("")}</ol>` : `<p class="muted">None.</p>`}</section>
+      <section><h2>Waiting on others (${r.waiting.length})</h2>${list(r.waiting, (it) => li(it, ` <span class="sub">— waiting on ${esc(it.waiting_on)}, ${plural(it.waiting_days ?? 0, "day")}</span>`))}</section>
+      ${r.decisions.length ? `<section><h2>Priority decisions</h2><ul>${r.decisions.map(decision).join("")}</ul></section>` : ""}
+      <section><h2>New requests (${r.new.length})</h2>${list(r.new, (it) => li(it, ` <span class="sub">${STATUS_LABEL[it.status].toLowerCase()}</span>`))}</section>
+      ${r.inbox.length ? `<section><h2>Not started yet (${r.inbox.length})</h2>${list(r.inbox)}</section>` : ""}
+      ${r.parked.length ? `<section><h2>Parked (${r.parked.length})</h2>${list(r.parked, (it) => li(it, ` <span class="sub">— ${esc(it.park_reason)}; back ${dayStr(it.park_until)}</span>`))}</section>` : ""}
+    </article>`;
+  const go = () => {
+    const p = new URLSearchParams({ area: $("#r-area").value, since: $("#r-since").value });
+    location.hash = "#/report?" + p;
+  };
+  $("#r-area").onchange = go;
+  $("#r-since").onchange = go;
+  $("#r-done").onclick = () => {
+    const qa = rArea ? `?area=${encodeURIComponent(rArea)}` : "";
+    api("POST", "/api/report/done" + qa).then(() => { toast("Next report starts from now"); location.hash = "#/report" + (rArea ? `?area=${encodeURIComponent(rArea)}` : ""); }, fail);
+  };
+}
+
+// Charts: thin bars, rounded tops, one axis, hover tooltips. series: [{name, color, values}]
+function barChart(cats, series, { height = 200, fmt = (v) => v, unit = "" } = {}) {
+  const W = 520, H = height, L = 44, R = 8, T = 10, B = 28;
+  const max = Math.max(1, ...series.flatMap((s) => s.values.map((v) => v ?? 0)));
+  const nice = niceMax(max);
+  const bw = (W - L - R) / cats.length;
+  const gap = 2;
+  const inner = Math.min(bw * 0.7, 28 * series.length);
+  const each = (inner - gap * (series.length - 1)) / series.length;
+  const y = (v) => T + (H - T - B) * (1 - v / nice);
+  let g = `<g class="grid">`;
+  const ticks = [0, nice / 2, nice];
+  ticks.forEach((t) => { g += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/>`; });
+  g += `</g><g class="axis">`;
+  ticks.forEach((t) => { g += `<text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${fmt(t)}</text>`; });
+  const every = Math.ceil(cats.length / 8);
+  cats.forEach((c, i) => { if (i % every === 0) g += `<text x="${L + bw * i + bw / 2}" y="${H - 8}" text-anchor="middle">${esc(c.label)}</text>`; });
+  g += `</g>`;
+  let bars = "";
+  cats.forEach((c, i) => {
+    const x0 = L + bw * i + (bw - inner) / 2;
+    series.forEach((s, j) => {
+      const v = s.values[i];
+      if (v == null || v === 0) return;
+      const x = x0 + j * (each + gap), top = y(v), h = y(0) - top;
+      const r = Math.min(4, each / 2, h);
+      bars += `<path fill="${s.color}" d="M${x},${y(0)} V${top + r} Q${x},${top} ${x + r},${top} H${x + each - r} Q${x + each},${top} ${x + each},${top + r} V${y(0)} Z"/>`;
+    });
+    const tip = series.map((s) => `${s.name}: ${s.values[i] == null ? "–" : fmt(s.values[i]) + unit}`).join(" · ");
+    bars += `<rect x="${L + bw * i}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent" data-tip="${esc(c.tip || c.label)} — ${esc(tip)}"/>`;
+  });
+  return `<div class="chart">${series.length > 1 ? `<div class="legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>` : ""}
+    <svg viewBox="0 0 ${W} ${H}" role="img">${g}${bars}</svg><div class="tip"></div></div>`;
+}
+function niceMax(m) {
+  const p = Math.pow(10, Math.floor(Math.log10(m)));
+  for (const k of [1, 2, 2.5, 5, 10]) if (k * p >= m) return k * p;
+  return 10 * p;
+}
+function wireTips(root) {
+  $$(".chart", root).forEach((ch) => {
+    const tip = $(".tip", ch);
+    $$("[data-tip]", ch).forEach((r) => {
+      r.onpointerenter = () => { tip.textContent = r.dataset.tip; tip.style.display = "block"; };
+      r.onpointermove = (e) => {
+        const b = ch.getBoundingClientRect();
+        const x = Math.min(e.clientX - b.left + 12, b.width - tip.offsetWidth);
+        tip.style.left = Math.max(0, x) + "px"; tip.style.top = e.clientY - b.top - 34 + "px";
+      };
+      r.onpointerleave = () => { tip.style.display = "none"; };
+    });
+  });
+}
+
+async function viewStats(params) {
+  const days = params.get("days") || "90";
+  const h0 = location.hash;
+  const s = await api("GET", `/api/stats?days=${days}${area ? "&area=" + encodeURIComponent(area) : ""}`);
+  if (gone(h0)) return;
+  const sm = s.summary;
+  const tile = (v, l) => `<div class="tile"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  const table = (rows, label) => rows.length ? `<div class="table-wrap"><table><thead><tr><th>${label}</th><th class="num">Delivered</th><th class="num">Median turnaround</th><th class="num">On me</th><th class="num">Waiting</th><th class="num">Reopened</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.key ?? r.bucket)}${r.range ? ` <span class="muted">(${r.range})</span>` : ""}</td><td class="num">${r.n}</td><td class="num">${fmtDays(r.median_turnaround)}</td><td class="num">${fmtDays(r.median_on_me)}</td><td class="num">${fmtDays(r.median_waiting)}</td><td class="num">${r.reopened}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing delivered yet.</p>`;
+  const weekCats = s.weekly.map((w) => ({ label: dayStr(w.week).replace(/^\w+, /, ""), tip: "Week of " + dayStr(w.week) }));
+  const load = s.by_load.filter((b) => b.n);
+  view.innerHTML = `
+    <div class="filters">
+      <label>Window<select id="s-days">${[["30", "30 days"], ["90", "90 days"], ["180", "6 months"], ["365", "1 year"], ["3650", "All time"]].map(([v, l]) => `<option value="${v}" ${v === days ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <span class="muted">${area ? esc(area) : "All areas"} · delivered since ${dayStr(s.since)} · turnaround = came in → first delivered</span>
+    </div>
+    <div class="tiles">
+      ${tile(sm.n, "delivered")}
+      ${tile(fmtDays(sm.median_turnaround), "median turnaround")}
+      ${tile(fmtDays(sm.median_on_me), "median time on me")}
+      ${tile(s.share_waiting == null ? "–" : Math.round(s.share_waiting * 100) + "%", "of the time was waiting on others")}
+      ${tile(sm.n ? Math.round((sm.reopened / sm.n) * 100) + "%" : "–", "reopened")}
+      ${tile(s.now.open, `open now (${s.now.on_me} on me, ${s.now.waiting} waiting)`)}
+    </div>
+    <div class="grid2">
+      <section class="panel"><h2>Coming in vs going out, per week</h2>
+        ${barChart(weekCats, [{ name: "Came in", color: "var(--series-1)", values: s.weekly.map((w) => w.in) }, { name: "Delivered", color: "var(--series-2)", values: s.weekly.map((w) => w.out) }], { fmt: (v) => Math.round(v * 10) / 10 })}
+        <details><summary class="muted">Table</summary><table><thead><tr><th>Week of</th><th class="num">Came in</th><th class="num">Delivered</th></tr></thead><tbody>${s.weekly.map((w) => `<tr><td>${dayStr(w.week)}</td><td class="num">${w.in}</td><td class="num">${w.out}</td></tr>`).join("")}</tbody></table></details>
+      </section>
+      <section class="panel"><h2>Turnaround by how busy you were when it came in</h2>
+        ${load.length ? barChart(load.map((b) => ({ label: b.bucket, tip: `${b.bucket} (${b.range}), ${plural(b.n, "item")}` })), [{ name: "Time on me", color: "var(--series-1)", values: load.map((b) => b.median_on_me) }, { name: "Waiting on others", color: "var(--series-2)", values: load.map((b) => b.median_waiting) }], { fmt: (v) => fmtDays(v) }) : `<p class="muted">Deliver a few items to see this.</p>`}
+        <p class="muted">Median days per item. "Busy" = how many items were open when it came in, split into thirds of your own range.</p>
+      </section>
+    </div>
+    <section class="panel"><h2>By load</h2>${table(s.by_load.filter((b) => b.n), "Load when it came in")}</section>
+    <div class="grid2">
+      <section class="panel"><h2>By size</h2>${table(s.by_size, "Size")}</section>
+      <section class="panel"><h2>By who asked</h2>${table(s.by_requester, "Requester")}</section>
+    </div>
+    <div class="grid2">
+      ${area ? "" : `<section class="panel"><h2>By area</h2>${table(s.by_area, "Area")}</section>`}
+      <section class="panel"><h2>By how it came in</h2>${table(s.by_source, "Source")}</section>
+    </div>
+    <section class="panel"><h2>Delivered items</h2>${s.delivered.length ? `<div class="table-wrap"><table><thead><tr><th>Item</th><th>Delivered</th><th class="num">Turnaround</th><th class="num">On me</th><th class="num">Waiting</th><th class="num">Load</th><th class="num">Reopens</th></tr></thead><tbody>${s.delivered.map((d) => `<tr><td><a href="#/item/${d.id}">${esc(d.title)}</a> <span class="muted">${esc(d.area)}${d.size ? " · " + d.size : ""}</span></td><td>${dayStr(d.delivered)}</td><td class="num">${fmtDays(d.turnaround_days)}</td><td class="num">${fmtDays(d.on_me_days)}</td><td class="num">${fmtDays(d.waiting_days)}</td><td class="num">${d.load}</td><td class="num">${d.reopens}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing delivered in this window.</p>`}</section>
+    ${s.now.oldest_open ? `<p class="muted">Oldest open item: <a href="#/item/${s.now.oldest_open.id}">${esc(s.now.oldest_open.title)}</a>, ${plural(s.now.oldest_open.days, "day")} old. ${s.now.parked} parked.</p>` : ""}`;
+  $("#s-days").onchange = (e) => (location.hash = "#/stats?days=" + e.target.value);
+  wireTips(view);
+}
+
+async function viewAll(params) {
+  const st = params.get("status") || "";
+  const text = params.get("q") || "";
+  const qs = new URLSearchParams();
+  if (st) qs.set("status", st);
+  if (text) qs.set("q", text);
+  if (area) qs.set("area", area);
+  const h0 = location.hash;
+  const rows = await api("GET", "/api/items?" + qs);
+  if (gone(h0)) return;
+  view.innerHTML = `
+    <div class="filters">
+      <label>Search<input id="a-q" value="${esc(text)}" placeholder="title, person, notes"></label>
+      <label>Status<select id="a-st"><option value="">Any</option>${S.statuses.map((s) => `<option value="${s}" ${s === st ? "selected" : ""}>${STATUS_LABEL[s]}</option>`).join("")}</select></label>
+      <a href="/api/export" download="taskmaster-export.json">Export everything (JSON)</a>
+    </div>
+    <div class="panel table-wrap"><table><thead><tr><th>Item</th><th>Status</th><th>Area</th><th>Who asked</th><th>Due</th><th>Updated</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td><a href="#/item/${r.id}">${esc(r.title)}</a></td><td><span class="status-pill s-${r.status}">${STATUS_LABEL[r.status]}</span></td><td>${areaTag(r.area)}</td><td>${esc(r.requester)}</td><td>${r.due ? dayStr(r.due) : ""}</td><td>${when(r.touched_at)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">Nothing here.</td></tr>`}</tbody></table></div>`;
+  const go = () => { const p = new URLSearchParams({ q: $("#a-q").value, status: $("#a-st").value }); location.hash = "#/all?" + p; };
+  $("#a-st").onchange = go;
+  $("#a-q").onkeydown = (e) => { if (e.key === "Enter") go(); };
+}
+
+async function viewSettings() {
+  view.innerHTML = `
+    <h1>Settings</h1>
+    <form id="set-form" class="panel">
+      <label>Areas <span class="hint">one per line, in the order you want them</span><textarea name="areas" rows="7">${esc(S.areas.join("\n"))}</textarea></label>
+      <h3>Nudge me when there's no update after (days)</h3>
+      <div class="row">
+        <label>Inbox not sorted<input type="number" min="1" name="inbox" value="${S.nudge.inbox}"></label>
+        <label>Top 3 on me<input type="number" min="1" name="active_top" value="${S.nudge.active_top}"></label>
+        <label>Rest on me<input type="number" min="1" name="active" value="${S.nudge.active}"></label>
+        <label>Waiting on others<input type="number" min="1" name="waiting" value="${S.nudge.waiting}"></label>
+      </div>
+      <div class="actions"><button class="primary">Save</button></div>
+    </form>
+    <section class="panel" id="sync-panel"><h2>Sync</h2><p class="muted">Loading…</p></section>
+    <p class="muted">This is the <b>${esc(S.instance)}</b> copy. <a href="/api/export" download="taskmaster-export.json">Export everything (JSON)</a></p>`;
+  renderSyncPanel();
+  $("#set-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    try {
+      S = { ...S, ...(await api("PUT", "/api/settings", {
+        areas: f.areas.split("\n"),
+        nudge: { inbox: f.inbox, active: f.active, active_top: f.active_top, waiting: f.waiting },
+      })) };
+      toast("Saved");
+      renderAreas();
+    } catch (err) { fail(err); }
+  };
+}
+
+// Intake -----------------------------------------------------------------------------------
+
+function openIntake() {
+  const dlg = $("#intake");
+  const f = $("#intake-form");
+  f.reset();
+  $("#intake-error").textContent = "";
+  f.area.innerHTML = S.areas.map((a) => `<option ${a === area ? "selected" : ""}>${esc(a)}</option>`).join("");
+  $("#past").open = false;
+  $("#past-rows").innerHTML = "";
+  f.came_in.max = todayStr();
+  pastToggle();
+  dlg.showModal();
+  f.title.focus();
+}
+
+// One row of the past-work list in the intake form.
+function pastRow(status = "delivered") {
+  const row = document.createElement("div");
+  row.className = "past-row";
+  row.innerHTML = `
+    <input type="date" class="p-at" required max="${todayStr()}" aria-label="Date">
+    <select class="p-status" aria-label="What happened">${MILESTONE.map(([v, l]) => `<option value="${v}" ${v === status ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+    <input class="p-text" list="people" autocomplete="off">
+    <label class="p-until">look again on<input type="date"></label>
+    <button type="button" class="link x" title="Remove">✕</button>`;
+  const sel = $(".p-status", row);
+  const fit = () => {
+    const v = sel.value;
+    const t = $(".p-text", row);
+    t.placeholder = MILESTONE_HINT[v] || "Note (optional)";
+    t.required = v !== "delivered" && v !== "active";
+    $(".p-until", row).hidden = v !== "parked";
+  };
+  sel.onchange = fit;
+  fit();
+  $(".x", row).onclick = () => row.remove();
+  $("#past-rows").append(row);
+  return row;
+}
+
+function pastToggle() {
+  const on = $("#past").open;
+  $("#start-row").hidden = on;
+  $("#intake-form").came_in.required = on;
+  $$("#past-rows input, #past-rows select").forEach((x) => x.disabled = !on);
+  if (on && !$("#past-rows").children.length) pastRow();
+}
+
+async function submitIntake(e) {
+  e.preventDefault();
+  const f = e.target;
+  const d = Object.fromEntries(new FormData(f));
+  const body = {
+    title: d.title, area: d.area, size: d.size, due: d.due || null, requester: d.requester,
+    source: d.source, note: d.note, checklist: d.checklist.split("\n"), status: d.start ? "active" : "inbox",
+  };
+  if ($("#past").open) {
+    const history = $$("#past-rows .past-row").map((r) => {
+      const status = $(".p-status", r).value;
+      const text = $(".p-text", r).value.trim();
+      return { at: $(".p-at", r).value, status, waiting_on: status === "waiting" ? text : "",
+               reason: status === "waiting" ? "" : text, park_until: $(".p-until input", r).value || null };
+    });
+    // It starts on you unless the first thing that happened was you picking it up.
+    body.status = history[0]?.status === "active" ? "inbox" : "active";
+    body.came_in = d.came_in;
+    body.history = history;
+  }
+  try {
+    const it = await api("POST", "/api/items", body);
+    $("#intake").close();
+    toast(`${body.history ? "Logged" : "Added"} <a href="#/item/${it.id}" style="color:inherit;text-decoration:underline">${esc(it.title)}</a>`);
+    loadPeople();
+    route();
+  } catch (err) { $("#intake-error").textContent = err.message; }
+}
+
+async function loadPeople() {
+  const rows = await api("GET", "/api/items").catch(() => []);
+  const names = new Set();
+  rows.forEach((r) => { if (r.requester) names.add(r.requester); if (r.waiting_on) names.add(r.waiting_on); });
+  $("#people").innerHTML = [...names].sort().map((n) => `<option value="${esc(n)}">`).join("");
+}
+
+// Shell ------------------------------------------------------------------------------------
+
+async function renderSyncPanel() {
+  const el = $("#sync-panel");
+  if (!el) return;
+  const o = await api("GET", "/api/outbox").catch(() => null);
+  if (!o) { el.innerHTML = `<h2>Sync</h2><p class="error">Couldn't load sync state.</p>`; return; }
+  const parts = [`<h2>Sync</h2>`];
+  if (o.configured) {
+    parts.push(`<p>Sends the outline of this copy's items (area, status, size, dates, never titles or notes) to <code>${esc(o.url)}</code> every ${Math.round(o.every_seconds / 60)} min.</p>
+      <dl class="kv"><dt>Last success</dt><dd>${o.last_ok_at ? when(o.last_ok_at) : "never"}</dd>
+      <dt>Waiting to send</dt><dd>${o.pending_changes ?? "–"} changes</dd>
+      ${o.last_error ? `<dt>Last problem</dt><dd class="error">${esc(o.last_error)} (${when(o.last_error_at)})</dd>` : ""}</dl>
+      <p class="muted">When the other copy can't be reached, changes wait here and go out next time.</p>
+      <p><button id="sync-now">Sync now</button></p>`);
+  }
+  if (o.receives) {
+    parts.push(o.received.length
+      ? `<p>Receiving from: ${o.received.map((r) => `<b>${esc(r.origin)}</b> (last push ${when(r.last_push_at)})`).join(", ")}</p>`
+      : `<p class="muted">Ready to receive from other copies; nothing received yet.</p>`);
+    parts.push(`<label class="check"><input type="checkbox" id="hide-synced" ${S.hide_synced ? "checked" : ""}> Hide items synced from other copies (everywhere: lists, report, stats)</label>`);
+  }
+  if (!o.configured && !o.receives) parts.push(`<p class="muted">Not set up. See the README, "Sync".</p>`);
+  el.innerHTML = parts.join("");
+  const btn = $("#sync-now");
+  if (btn) btn.onclick = async () => {
+    btn.disabled = true; btn.textContent = "Syncing…";
+    try { const r = await api("POST", "/api/outbox/run"); toast(`Synced: ${r.sent.events} changes, ${r.sent.items} items`); }
+    catch (e) { fail(e); }
+    renderSyncPanel();
+  };
+  const hide = $("#hide-synced");
+  if (hide) hide.onchange = async () => {
+    S = { ...S, ...(await api("PUT", "/api/settings", { hide_synced: hide.checked })) };
+    toast(hide.checked ? "Synced items hidden" : "Synced items shown");
+  };
+}
+
+function renderAreas() {
+  const el = $("#areas");
+  el.innerHTML = [["", "All"], ...S.areas.map((a) => [a, a])].map(([v, l]) =>
+    `<button class="chip ${v === area ? "on" : ""}" data-area="${esc(v)}">${v ? `<span class="dot" style="background:${areaColor(v)}"></span>` : ""}${esc(l)}</button>`).join("");
+  $$(".chip", el).forEach((c) => c.onclick = () => {
+    area = c.dataset.area;
+    localStorage.setItem("tm-area", area);
+    renderAreas();
+    route();
+  });
+}
+
+async function route() {
+  const [path, qs] = (location.hash.slice(1) || "/").split("?");
+  const params = new URLSearchParams(qs || "");
+  const name = path.split("/")[1] || "now";
+  $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.route === name));
+  $("#areas").style.display = ["item", "settings", "report"].includes(name) ? "none" : "";
+  try {
+    if (name === "item") await viewItem(path.split("/")[2]);
+    else if (name === "review") await viewReview();
+    else if (name === "report") await viewReport(params);
+    else if (name === "stats") await viewStats(params);
+    else if (name === "all") await viewAll(params);
+    else if (name === "settings") await viewSettings();
+    else await viewNow();
+  } catch (e) {
+    view.innerHTML = `<p class="error">Couldn't load: ${esc(e.message)}</p>`;
+  }
+}
+
+async function start() {
+  S = await api("GET", "/api/settings");
+  if (area && !S.areas.includes(area)) area = "";
+  const f = $("#intake-form");
+  f.size.innerHTML += S.sizes.map((s) => `<option>${s}</option>`).join("");
+  f.source.innerHTML += S.sources.map((s) => `<option>${s}</option>`).join("");
+  f.onsubmit = submitIntake;
+  $("#intake-cancel").onclick = () => $("#intake").close();
+  $("#past").ontoggle = pastToggle;
+  $("#past-add").onclick = () => pastRow($$("#past-rows .past-row").length ? "active" : "delivered");
+  $("#new-btn").onclick = openIntake;
+  document.addEventListener("keydown", (e) => {
+    const typing = e.target.closest("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]");
+    if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "n") { e.preventDefault(); openIntake(); }
+  });
+  window.addEventListener("hashchange", route);
+  renderAreas();
+  loadPeople();
+  route();
+}
+
+start();

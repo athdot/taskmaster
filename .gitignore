@@ -1,0 +1,9 @@
+data/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+# Machine-specific, kept out of the public repo
+compose.override.yml
+CLAUDE.local.md

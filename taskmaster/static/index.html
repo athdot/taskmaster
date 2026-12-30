@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Taskmaster</title>
+<meta name="theme-color" content="#1f2a44">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <a href="#/" class="brand">Taskmaster</a>
+  <nav id="nav">
+    <a href="#/" data-route="now">Now</a>
+    <a href="#/review" data-route="review">Review</a>
+    <a href="#/report" data-route="report">Sync report</a>
+    <a href="#/stats" data-route="stats">Stats</a>
+    <a href="#/all" data-route="all">All</a>
+    <a href="#/settings" data-route="settings" aria-label="Settings">⚙</a>
+  </nav>
+  <button id="new-btn" class="primary" title="New item (N)">+ New</button>
+</header>
+<div id="areas" class="areas" role="toolbar" aria-label="Filter by area"></div>
+<main id="view"></main>
+
+<dialog id="intake">
+  <form id="intake-form" method="dialog">
+    <h2>New item</h2>
+    <label>What is it?<input name="title" required autocomplete="off" placeholder="e.g. Update the monthly sales report"></label>
+    <div class="row">
+      <label>Area<select name="area" required></select></label>
+      <label>Size<select name="size"><option value="">–</option></select></label>
+      <label>Due<input name="due" type="date"></label>
+    </div>
+    <div class="row">
+      <label>Who asked<input name="requester" list="people" autocomplete="off" placeholder="me"></label>
+      <label>How it came in<select name="source"><option value="">–</option></select></label>
+    </div>
+    <label>Notes<textarea name="note" rows="3" placeholder="What they asked for, in their words"></textarea></label>
+    <label>Steps <span class="hint">one per line (optional)</span><textarea name="checklist" rows="2"></textarea></label>
+    <label class="check" id="start-row"><input type="checkbox" name="start"> I'm starting on it now (skip the inbox)</label>
+    <details id="past">
+      <summary>Already happened? Log past work</summary>
+      <p class="hint">For things you've already done or started. Stats count these dates as if you'd logged them live.</p>
+      <label>Came in on<input name="came_in" type="date"></label>
+      <div class="hint">What happened since, oldest first. It starts as on you; add "On me" first if it sat in the inbox.</div>
+      <div id="past-rows"></div>
+      <button type="button" class="small" id="past-add">+ Milestone</button>
+    </details>
+    <p class="error" id="intake-error"></p>
+    <div class="actions">
+      <button type="button" value="cancel" id="intake-cancel">Cancel</button>
+      <button type="submit" class="primary">Add</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="ask">
+  <form id="ask-form" method="dialog">
+    <h2 id="ask-title"></h2>
+    <div id="ask-body"></div>
+    <p class="error" id="ask-error"></p>
+    <div class="actions">
+      <button type="button" id="ask-cancel">Cancel</button>
+      <button type="submit" class="primary" id="ask-ok">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<datalist id="people"></datalist>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,182 @@
+"""SQLite storage. Every change to an item is also written to `events`, which is where the
+stats come from: the item row is the current state, the events are its history."""
+
+import json
+import os
+import re
+import sqlite3
+import uuid
+from datetime import UTC, date, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+DB_PATH = Path(os.environ.get("TASKMASTER_DB", "data/taskmaster.db"))
+INSTANCE = os.environ.get("TASKMASTER_INSTANCE", "personal")
+if not re.fullmatch(r"[a-z0-9_-]{1,32}", INSTANCE):
+    raise SystemExit("TASKMASTER_INSTANCE: lowercase letters, digits, - and _ only")
+# "Today" is in this zone: TZ if set (e.g. America/New_York), else the machine's own.
+TZ = ZoneInfo(os.environ["TZ"]) if os.environ.get("TZ") else datetime.now().astimezone().tzinfo
+
+DEFAULT_AREAS = ["Work", "Study", "Projects", "Home", "Personal"]  # editable in Settings
+DEFAULT_NUDGE = {"inbox": 2, "active": 7, "active_top": 3, "waiting": 5}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS items (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    area TEXT NOT NULL,
+    requester TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    size TEXT NOT NULL DEFAULT '',
+    due TEXT,
+    status TEXT NOT NULL,
+    waiting_on TEXT NOT NULL DEFAULT '',
+    rank REAL,
+    park_until TEXT,
+    park_reason TEXT NOT NULL DEFAULT '',
+    nudge_days INTEGER,
+    load_at_intake INTEGER NOT NULL DEFAULT 0,
+    load_at_intake_area INTEGER NOT NULL DEFAULT 0,
+    reopen_count INTEGER NOT NULL DEFAULT 0,
+    origin TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    touched_at TEXT NOT NULL,
+    first_delivered_at TEXT,
+    delivered_at TEXT,
+    closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS items_status ON items(status);
+CREATE INDEX IF NOT EXISTS items_area ON items(area);
+
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    at TEXT NOT NULL,
+    type TEXT NOT NULL,
+    from_status TEXT,
+    to_status TEXT,
+    detail TEXT NOT NULL DEFAULT '',
+    meta TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS events_item ON events(item_id, at);
+CREATE INDEX IF NOT EXISTS events_at ON events(at);
+
+CREATE TABLE IF NOT EXISTS checklist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    position REAL NOT NULL,
+    done_at TEXT
+);
+
+-- Sending copy: items deleted here, so the receiving copy can delete them too.
+CREATE TABLE IF NOT EXISTS sync_deleted (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+def now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_ts(ts: str) -> datetime:
+    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+
+def today() -> date:
+    return datetime.now(TZ).date()
+
+
+def local_date(ts: str) -> date:
+    return parse_ts(ts).astimezone(TZ).date()
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex
+
+
+def connect(path: Path | None = None) -> sqlite3.Connection:
+    path = path or DB_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
+def init(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+    _migrate(conn)
+    conn.commit()
+
+
+def _columns(conn, table) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _migrate(conn) -> None:
+    # 2026-12-29 sync: events received from another copy keep "<origin>:<their id>" so a
+    # repeated push is ignored.
+    if "remote_id" not in _columns(conn, "events"):
+        conn.execute("ALTER TABLE events ADD COLUMN remote_id TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS events_remote ON events(remote_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS items_origin ON items(origin)")
+
+
+def origin_sql(conn, alias: str = "") -> str:
+    """SQL condition hiding items synced from another copy, when that's switched on."""
+    if not get_meta(conn, "hide_synced", False):
+        return ""
+    col = f"{alias}.origin" if alias else "origin"
+    return f" AND {col} = '{INSTANCE}'"
+
+
+def get_meta(conn: sqlite3.Connection, key: str, default=None):
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return json.loads(row["value"]) if row else default
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value) -> None:
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES(?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, json.dumps(value)),
+    )
+
+
+def settings(conn: sqlite3.Connection) -> dict:
+    return {
+        "areas": get_meta(conn, "areas", DEFAULT_AREAS),
+        "nudge": {**DEFAULT_NUDGE, **get_meta(conn, "nudge", {})},
+        "instance": INSTANCE,
+        "hide_synced": get_meta(conn, "hide_synced", False),
+    }
+
+
+def backup(conn: sqlite3.Connection, keep: int = 14) -> Path | None:
+    """One copy per day in data/backups, newest `keep` kept. Safe while the app runs."""
+    folder = DB_PATH.parent / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{DB_PATH.stem}-{today().isoformat()}.db"
+    if target.exists():
+        return None
+    dest = sqlite3.connect(target)
+    with dest:
+        conn.backup(dest)
+    dest.close()
+    for old in sorted(folder.glob(f"{DB_PATH.stem}-*.db"))[:-keep]:
+        old.unlink()
+    return target
