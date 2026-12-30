@@ -104,7 +104,21 @@ uv sync --no-dev
 uv run uvicorn taskmaster.app:app --port 8000
 ```
 
-The app is then at http://localhost:8000.
+The app is then at http://localhost:8000. Settings can be put in a `.env` file in the
+repository folder (see `.env.example`); the app reads it on start.
+
+### Start at login (without Docker)
+
+```bash
+cp .env.example .env        # then edit: instance name, port, sync settings
+python3 scripts/autostart.py install
+```
+
+Taskmaster then starts whenever you log in, on http://127.0.0.1:8000 (localhost only), and
+is restarted if it crashes. It uses a LaunchAgent on macOS, a systemd user service on Linux,
+and a hidden launcher in the Startup folder on Windows. Other commands: `status`,
+`restart` (after an update), `stop`, `start` and `uninstall`. The log is in
+`data/logs/taskmaster.log`.
 
 - **Data:** stored in `data/taskmaster.db` (SQLite).
 - **Backups:** a copy is made daily in `data/backups/`, and the last 14 are kept.
@@ -130,10 +144,11 @@ internet. Machine-specific Compose settings (proxy labels, networks) belong in a
 
 ```bash
 git pull
-uv sync --no-dev          # or, with Docker: docker compose up -d --build
+python3 scripts/autostart.py restart    # with autostart (it installs new dependencies itself)
 ```
 
-Then restart the app. Data and settings are kept: on start, the database is upgraded in
+Without autostart, run `uv sync --no-dev` and restart the app; with Docker, run
+`docker compose up -d --build`. Data and settings are kept: on start, the database is upgraded in
 place (changes only ever add to it), and a daily backup is in `data/backups/`.
 
 Copies don't need to be updated together. Each copy shows its version in Settings, and

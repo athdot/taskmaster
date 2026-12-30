@@ -1,6 +1,7 @@
 """HTTP API and the single-page UI."""
 
 import asyncio
+import os
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,6 +20,11 @@ async def lifespan(app):
     conn = db.connect()
     db.init(conn)
     conn.close()
+    # Lets scripts/autostart.py stop this process on Windows (macOS and Linux use their service manager).
+    pidfile = os.environ.get("TASKMASTER_PIDFILE")
+    if pidfile:
+        Path(pidfile).parent.mkdir(parents=True, exist_ok=True)
+        Path(pidfile).write_text(str(os.getpid()))
     tasks = [asyncio.create_task(_daily_backup())]
     if sync.SYNC_URL:
         tasks.append(asyncio.create_task(_sync_loop()))

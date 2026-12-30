@@ -16,6 +16,7 @@ for what it does. Machine-specific notes, if any, are in `CLAUDE.local.md` (git-
 - `taskmaster/app.py`: FastAPI routes under `/api`, serves `static/`.
 - `taskmaster/static/`: one-page UI, hash routes, no build step.
 - `scripts/demo_data.py`: fake data, refuses to run unless TASKMASTER_DB contains "demo".
+- `scripts/autostart.py`: start at login (macOS LaunchAgent, systemd user service, Windows Startup VBS). Standard library only (Python 3.8+). Runs `uv run --no-dev --frozen uvicorn ... --host 127.0.0.1`. Settings come from `.env`, read by `taskmaster.load_env_file()` on import (existing env vars win; tests disable it via `TASKMASTER_ENV_FILE=""` in conftest).
 
 ## Run / test
 - `uv run pytest` (tests in `tests/`).
