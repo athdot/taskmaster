@@ -134,6 +134,9 @@ def _migrate(conn) -> None:
         conn.execute("ALTER TABLE events ADD COLUMN remote_id TEXT")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS events_remote ON events(remote_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS items_origin ON items(origin)")
+    # 2026-12-30 notepad: free-form working notes per item, local to this copy (never synced).
+    if "notepad" not in _columns(conn, "items"):
+        conn.execute("ALTER TABLE items ADD COLUMN notepad TEXT NOT NULL DEFAULT ''")
 
 
 def origin_sql(conn, alias: str = "") -> str:

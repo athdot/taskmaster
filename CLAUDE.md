@@ -9,6 +9,9 @@ for what it does. Machine-specific notes, if any, are in `CLAUDE.local.md` (git-
   Past work: `came_in` + `history` on create, `POST /api/items/{id}/milestones`, `came_in` on PATCH. Backdated events carry `meta.backdated`; `_replay()` then recomputes the item (status, delivered/closed dates, reopen_count, from_status/type of each status event) from events ordered by `at, id`, and raises Invalid (nothing saved) if the history doesn't add up. A date-only time is noon local; "today" means now. Single milestones can't be deleted yet: delete and re-log the item.
 - `taskmaster/stats.py`: turnaround = created → first delivered; on me = inbox + active time before first delivery; load = open items at intake.
 - `taskmaster/review.py`: weekly review and sync report (`meta` keys `last_review_at`, `last_report_at:<area>`).
+- `taskmaster/quarter.py`: Quarter at a Glance (`/api/quarter?year&q&area`), current vs previous quarter, all from items + events.
+- `taskmaster/export_md.py`: Markdown for both reports (`/api/report.md`, `/api/quarter.md`, served as attachments).
+- Notepad: `items.notepad` column, `PUT /api/items/{id}/notepad`. Local only: allowed on synced items, never sent (`notepad` events are not in `sync.EVENT_TYPES`, so `outgoing()` skips them). At most one `notepad` event per item per day.
 - `taskmaster/sync.py`: one-way sync between copies. Receiver `/api/sync/status|push` (bearer token); sender loop when `TASKMASTER_SYNC_URL` is set; `/api/outbox` = this copy's sync state for Settings. A copy with a sync URL sends and never receives.
 - `taskmaster/app.py`: FastAPI routes under `/api`, serves `static/`.
 - `taskmaster/static/`: one-page UI, hash routes, no build step.

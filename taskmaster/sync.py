@@ -37,6 +37,7 @@ BARE_ITEM = ("id", "area", "status", "size", "due", "park_until", "reopen_count"
              "load_at_intake", "load_at_intake_area", "created_at", "updated_at",
              "first_delivered_at", "delivered_at", "closed_at")
 BARE_EVENT = ("id", "item_id", "at", "type", "from_status", "to_status")
+# Event types that are synced. Local-only ones (e.g. "notepad") are never sent.
 EVENT_TYPES = {"created", "status", "reopened", "note", "edit", "rank", "step"}
 
 TS = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
@@ -227,6 +228,7 @@ def outgoing(conn, after_event: int, after_deleted: int) -> dict:
     Events of items deleted since are still sent: the receiver skips them and moves on."""
     events = [dict(r) for r in conn.execute(
         f"SELECT {', '.join(BARE_EVENT)} FROM events WHERE id > ? AND remote_id IS NULL "
+        f"AND type IN ({', '.join(repr(t) for t in sorted(EVENT_TYPES))}) "
         "ORDER BY id LIMIT ?", (after_event, BATCH))]
     ids = sorted({e["item_id"] for e in events})
     found = [dict(r) for r in conn.execute(
@@ -272,7 +274,8 @@ def outbox(conn) -> dict:
     st = db.get_meta(conn, "sync_out", {})
     cursor = st.get("cursor", 0)
     pending = conn.execute(
-        "SELECT COUNT(*) AS n FROM events WHERE id > ? AND remote_id IS NULL", (cursor,)
+        "SELECT COUNT(*) AS n FROM events WHERE id > ? AND remote_id IS NULL "
+        f"AND type IN ({', '.join(repr(t) for t in sorted(EVENT_TYPES))})", (cursor,)
     ).fetchone()["n"]
     return {
         "configured": bool(SYNC_URL and TOKEN),

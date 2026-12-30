@@ -1,7 +1,7 @@
 """Weekly review (what needs a decision) and the sync report (what to show in a team sync)."""
 
 import json
-from datetime import timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from . import db, items
 
@@ -40,9 +40,10 @@ def report(conn, *, area=None, since=None) -> dict:
     key = f"last_report_at:{area or '*'}"
     last = db.get_meta(conn, key)
     if since:
-        since_ts = since + "T00:00:00Z" if len(since) == 10 else since
+        # A date means local midnight at the start of that day.
+        since_ts = _local_midnight(date.fromisoformat(since)) if len(since) == 10 else since
     else:
-        since_ts = last or (db.today() - timedelta(days=7)).isoformat() + "T00:00:00Z"
+        since_ts = last or _local_midnight(db.today() - timedelta(days=7))
 
     where, args = "", []
     if area:
@@ -93,6 +94,10 @@ def report(conn, *, area=None, since=None) -> dict:
         "decisions": decisions,
         "progress": progress,
     }
+
+
+def _local_midnight(d: date) -> str:
+    return datetime.combine(d, time(0), db.TZ).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def mark_reported(conn, area=None) -> str:

@@ -95,7 +95,7 @@ def _load_buckets(rows: list[dict]) -> list[dict]:
 def _by(rows, key, top=8):
     groups = defaultdict(list)
     for r in rows:
-        groups[r[key] or "(none)"].append(r)
+        groups[r[key] or "Not specified"].append(r)
     out = [{"key": k, **_summary(g)} for k, g in groups.items()]
     out.sort(key=lambda x: -x["n"])
     return out[:top]

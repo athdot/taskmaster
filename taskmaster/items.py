@@ -398,6 +398,30 @@ def _replay(conn, item_id) -> None:
                  (*upd.values(), item_id))
 
 
+NOTEPAD_MAX = 100_000
+
+
+def set_notepad(conn, item_id, text: str) -> dict:
+    """Free-form working notes. Local to this copy (never synced), so allowed on synced items
+    too. Saved as the user types: history gets at most one "notepad" entry per item per day."""
+    row = _row(conn, item_id)
+    text = text if isinstance(text, str) else ""
+    if len(text) > NOTEPAD_MAX:
+        raise Invalid(f"The notepad is limited to {NOTEPAD_MAX:,} characters.")
+    if text == row["notepad"]:
+        return {"id": item_id, "notepad": text, "saved_at": row["updated_at"]}
+    ts = db.now()
+    own = row["origin"] == db.INSTANCE
+    conn.execute(f"UPDATE items SET notepad = ?, updated_at = ?{', touched_at = ?' if own else ''} "
+                 "WHERE id = ?", (text, ts, *((ts,) if own else ()), item_id))
+    last = conn.execute("SELECT at FROM events WHERE item_id = ? AND type = 'notepad' "
+                        "ORDER BY id DESC LIMIT 1", (item_id,)).fetchone()
+    if not last or db.local_date(last["at"]) != db.today():
+        _event(conn, item_id, "notepad", at=ts)
+    conn.commit()
+    return {"id": item_id, "notepad": text, "saved_at": ts}
+
+
 def add_note(conn, item_id, text: str) -> dict:
     _own(conn, item_id)
     text = (text or "").strip()
@@ -574,8 +598,9 @@ def listing(conn, *, status=None, area=None, q=None, limit=500) -> list[dict]:
         sql += " AND area = ?"
         args.append(area)
     if q:
-        sql += " AND (title LIKE ? OR description LIKE ? OR requester LIKE ? OR waiting_on LIKE ?)"
-        args += [f"%{q}%"] * 4
+        sql += (" AND (title LIKE ? OR description LIKE ? OR requester LIKE ? OR waiting_on LIKE ?"
+                " OR notepad LIKE ?)")
+        args += [f"%{q}%"] * 5
     sql += " ORDER BY CASE WHEN rank IS NULL THEN 1 ELSE 0 END, rank, updated_at DESC LIMIT ?"
     args.append(limit)
     return decorate(conn, [dict(r) for r in conn.execute(sql, args)])

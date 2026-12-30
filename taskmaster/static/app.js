@@ -196,7 +196,7 @@ function card(it, { drag = false, quick = true } = {}) {
   if (quick && !synced) {
     if (it.status === "inbox") q = `<button class="small" data-act="active" title="Start">Start</button>`;
     else if (it.status === "waiting") q = `<button class="small" data-act="active" title="Response received: resume work">Resume</button>`;
-    else if (it.status === "active") q = `<button class="small" data-act="note" title="Add a note">Note</button>`;
+    else if (it.status === "active") q = `<button class="small" data-act="note" title="Add a journal entry">Note</button>`;
     else if (it.status === "parked") q = `<button class="small" data-act="active">Resume</button>`;
   }
   return `<li class="card" data-id="${it.id}">
@@ -324,6 +324,56 @@ async function viewNow() {
   enableDrag($("#active-list"), viewNow);
 }
 
+// Notepad: one free-form text per item, saved as you type, local to this copy.
+function notepadPanel(it, { steps = true } = {}) {
+  return `<div class="panel notepad">
+    <h3 class="split">Notepad <span class="muted small" id="np-state">${it.notepad ? "Saved" : ""}</span></h3>
+    <textarea id="np" rows="8" placeholder="Working notes: meeting notes, open questions, changes to make. Saved automatically; not synced.">${esc(it.notepad || "")}</textarea>
+    ${steps ? `<div class="actions"><button type="button" class="small" id="np-steps" title="Select one or more lines first">Add selected lines as steps</button></div>` : ""}
+  </div>`;
+}
+
+function wireNotepad(it, reload) {
+  const ta = $("#np");
+  const state = $("#np-state");
+  let timer = null;
+  let saved = ta.value;
+  const save = async () => {
+    clearTimeout(timer);
+    if (ta.value === saved) return;
+    const text = ta.value;
+    state.textContent = "Saving…";
+    try {
+      await api("PUT", `/api/items/${it.id}/notepad`, { text });
+      saved = text;
+      state.textContent = ta.value === saved ? "Saved" : "Unsaved changes";
+    } catch (e) { state.textContent = "Not saved"; fail(e); }
+  };
+  ta.oninput = () => { state.textContent = "Unsaved changes"; clearTimeout(timer); timer = setTimeout(save, 800); };
+  ta.onblur = save;
+  // Save before leaving the page (hash change) as well.
+  const leave = () => { save(); window.removeEventListener("hashchange", leave); };
+  window.addEventListener("hashchange", leave);
+  const btn = $("#np-steps");
+  if (btn) btn.onclick = async () => {
+    const { selectionStart: a, selectionEnd: b, value } = ta;
+    // Whole lines touched by the selection.
+    const start = value.lastIndexOf("\n", a - 1) + 1;
+    const endNl = value.indexOf("\n", Math.max(a, b - 1));
+    const block = value.slice(start, endNl === -1 ? value.length : endNl);
+    const lines = (a === b ? [] : block.split("\n"))
+      .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)]|\[[ xX]?\])\s*/, "").trim())
+      .filter(Boolean);
+    if (!lines.length) { toast("Select one or more lines in the notepad first."); return; }
+    await save();
+    try {
+      for (const text of lines) await api("POST", `/api/items/${it.id}/checklist`, { text });
+      toast(`${plural(lines.length, "step")} added`);
+      reload();
+    } catch (e) { fail(e); }
+  };
+}
+
 async function viewItem(id) {
   let it;
   const h0 = location.hash;
@@ -340,7 +390,7 @@ async function viewItem(id) {
         <span class="status-pill s-${it.status}">${STATUS_LABEL[it.status]}${it.position ? " · #" + it.position : ""}</span></div>
       <div class="alert" style="margin-bottom:1rem">Synced from the <b>${esc(it.origin)}</b> copy. Only the outline is synced (area, status, size, dates), never the title or notes. Edit it in that copy; its priority can still be set here.</div>
       <div class="grid2">
-        <div class="panel"><h3>History</h3><ul class="timeline">${ev}</ul></div>
+        <div>${notepadPanel(it, { steps: false })}<div class="panel"><h3>History</h3><ul class="timeline">${ev}</ul></div></div>
         <div class="panel"><h3>Metrics</h3><dl class="kv">
           <dt>Area</dt><dd>${areaTag(it.area)}</dd>
           ${it.size ? `<dt>Size</dt><dd>${esc(it.size)}</dd>` : ""}
@@ -353,6 +403,7 @@ async function viewItem(id) {
           <dt>Reopened</dt><dd>${it.reopen_count}×</dd>
         </dl></div>
       </div>`;
+    wireNotepad(it, () => viewItem(id));
     return;
   }
   view.innerHTML = `
@@ -366,10 +417,11 @@ async function viewItem(id) {
     <div class="grid2">
       <div>
         <div class="panel">
-          <h3>Add a note</h3>
-          <form id="note-form"><textarea name="text" rows="3" placeholder="Current status, e.g. first draft sent, blocked on data access" required></textarea>
-          <div class="actions"><button class="primary">Save note</button></div></form>
+          <h3 class="split">Journal entry <span class="muted small">dated; shown in History and the sync report</span></h3>
+          <form id="note-form"><textarea name="text" rows="3" placeholder="Progress update, e.g. first draft sent, blocked on data access" required></textarea>
+          <div class="actions"><button class="primary">Add entry</button></div></form>
         </div>
+        ${notepadPanel(it)}
         <div class="panel">
           <h3>Steps</h3>
           <ul class="steps">${it.checklist.map((c) => `<li class="${c.done ? "done" : ""}" data-cid="${c.id}"><input type="checkbox" ${c.done ? "checked" : ""} aria-label="done"><span>${esc(c.text)}</span><button class="link x" title="Remove">✕</button></li>`).join("")}</ul>
@@ -417,6 +469,7 @@ async function viewItem(id) {
     </div>`;
 
   const reload = () => viewItem(id);
+  wireNotepad(it, reload);
   $$("[data-status]").forEach((b) => b.onclick = async () => { if (await changeStatus(it, b.dataset.status)) reload(); });
   const title = $("#title");
   title.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); title.blur(); } };
@@ -468,6 +521,7 @@ function eventText(e) {
     case "step": return e.detail ? `✓ Step done: ${esc(e.detail)}` : "✓ Step done";
     case "rank": return e.meta.from ? `<b>Priority changed</b> #${e.meta.from} → #${e.meta.to}${d}` : `<b>Priority changed</b>${d}`;
     case "reopened": return `<b>Reopened</b>${d}`;
+    case "notepad": return "Notepad updated";
     case "edit": if (!Object.keys(e.meta).length) return "Edited";
       return `Edited ${Object.keys(e.meta).map((k) => `${k}${k === "description" ? "" : ` → “${esc(e.meta[k].to ?? "")}”`}`).join(", ")}`;
     case "status":
@@ -514,16 +568,17 @@ async function viewReport(params) {
   const list = (rows, f = li) => rows.length ? `<ul>${rows.map((x) => f(x)).join("")}</ul>` : `<p class="muted">None.</p>`;
   const decision = (d) => {
     const why = d.detail ? ` — ${esc(d.detail)}` : "";
-    if (d.type === "rank") return `<li>${d.meta.to < d.meta.from ? "⬆" : "⬇"} <b>${esc(d.title)}</b> #${d.meta.from} → #${d.meta.to}${why}</li>`;
-    if (d.type === "reopened") return `<li>↺ <b>${esc(d.title)}</b> reopened${why}</li>`;
-    if (d.to_status === "parked") return `<li>‖ <b>${esc(d.title)}</b> parked until ${dayStr(d.meta.park_until)}${why}</li>`;
-    return `<li>✕ <b>${esc(d.title)}</b> dropped${why}</li>`;
+    if (d.type === "rank") return `<li><b>${d.meta.to < d.meta.from ? "Priority raised" : "Priority lowered"}:</b> ${esc(d.title)} (#${d.meta.from} → #${d.meta.to})${why}</li>`;
+    if (d.type === "reopened") return `<li><b>Reopened:</b> ${esc(d.title)}${why}</li>`;
+    if (d.to_status === "parked") return `<li><b>Parked:</b> ${esc(d.title)}, review ${dayStr(d.meta.park_until)}${why}</li>`;
+    return `<li><b>Dropped:</b> ${esc(d.title)}${why}</li>`;
   };
   view.innerHTML = `
     <div class="filters no-print">
       <label>Area<select id="r-area"><option value="">All</option>${S.areas.map((a) => `<option ${a === rArea ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></label>
-      <label>Since<input type="date" id="r-since" value="${since || r.since.slice(0, 10)}"></label>
+      <label>Since<input type="date" id="r-since" value="${since || localDay(r.since)}"></label>
       <button onclick="window.print()">Print / PDF</button>
+      <a class="button" href="/api/report.md?${qs}" download>Download Markdown</a>
       <button class="primary" id="r-done" title="Next report starts from now">Mark as reported</button>
     </div>
     <article class="report panel">
@@ -533,7 +588,7 @@ async function viewReport(params) {
       <section><h2>In progress, in priority order (${r.active.length})</h2>${r.active.length ? `<ol>${r.active.map((it) => li(it, it.due ? ` <span class="sub">due ${dayStr(it.due)}</span>` : "")).join("")}</ol>` : `<p class="muted">None.</p>`}</section>
       <section><h2>Waiting on others (${r.waiting.length})</h2>${list(r.waiting, (it) => li(it, ` <span class="sub">— waiting on ${esc(it.waiting_on)}, ${plural(it.waiting_days ?? 0, "day")}</span>`))}</section>
       ${r.decisions.length ? `<section><h2>Priority decisions</h2><ul>${r.decisions.map(decision).join("")}</ul></section>` : ""}
-      <section><h2>New requests (${r.new.length})</h2>${list(r.new, (it) => li(it, ` <span class="sub">${STATUS_LABEL[it.status].toLowerCase()}</span>`))}</section>
+      <section><h2>New requests (${r.new.length})</h2>${list(r.new, (it) => li(it, ` <span class="sub">· ${STATUS_LABEL[it.status].toLowerCase()}</span>`))}</section>
       ${r.inbox.length ? `<section><h2>Not started yet (${r.inbox.length})</h2>${list(r.inbox)}</section>` : ""}
       ${r.parked.length ? `<section><h2>Parked (${r.parked.length})</h2>${list(r.parked, (it) => li(it, ` <span class="sub">— ${esc(it.park_reason)}; review ${dayStr(it.park_until)}</span>`))}</section>` : ""}
     </article>`;
@@ -547,6 +602,77 @@ async function viewReport(params) {
     const qa = rArea ? `?area=${encodeURIComponent(rArea)}` : "";
     api("POST", "/api/report/done" + qa).then(() => { toast("Next report starts from now"); location.hash = "#/report" + (rArea ? `?area=${encodeURIComponent(rArea)}` : ""); }, fail);
   };
+}
+
+// Quarter at a Glance ------------------------------------------------------------------------
+
+function quarterOptions(n = 8) {
+  const t = new Date();
+  let y = t.getFullYear(), q = Math.floor(t.getMonth() / 3) + 1;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    out.push([`${y}-${q}`, `Q${q} ${y}${i === 0 ? " (current)" : ""}`]);
+    if (--q === 0) { q = 4; y--; }
+  }
+  return out;
+}
+
+async function viewQuarter(params) {
+  const opts = quarterOptions();
+  const sel = params.get("q") || opts[0][0];
+  const [year, qn] = sel.split("-");
+  const qArea = params.get("area") ?? "";
+  const qs = new URLSearchParams({ year, q: qn });
+  if (qArea) qs.set("area", qArea);
+  const h0 = location.hash;
+  const d = await api("GET", "/api/quarter?" + qs);
+  if (gone(h0)) return;
+  const s = d.summary, p = d.previous;
+  const cmp = (cur, prev, fmt = (v) => v) => `<div class="cmp">${d.previous_label}: ${prev == null ? "–" : fmt(prev)}</div>`;
+  const pct = (v) => (v == null ? "–" : Math.round(v * 100) + "%");
+  const tile = (v, l, prev, fmt) => `<div class="tile"><div class="v">${v}</div><div class="l">${l}</div>${cmp(null, prev, fmt)}</div>`;
+  const last = d.in_progress ? new Date().toLocaleDateString("en-CA") : new Date(new Date(d.end + "T12:00").getTime() - 864e5).toLocaleDateString("en-CA");
+  const groupTable = (rows, label) => rows.length ? `<div class="table-wrap"><table><thead><tr><th>${label}</th><th class="num">Received</th><th class="num">Delivered</th><th class="num">Median turnaround</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.key)}</td><td class="num">${r.received}</td><td class="num">${r.delivered}</td><td class="num">${fmtDays(r.median_turnaround)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">None.</p>`;
+  const months = d.months.filter((m) => !m.future);
+  const kindLabel = { parked: "Parked", dropped: "Dropped", reopened: "Reopened" };
+  view.innerHTML = `
+    <div class="filters no-print">
+      <label>Quarter<select id="q-sel">${opts.map(([v, l]) => `<option value="${v}" ${v === sel ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label>Area<select id="q-area"><option value="">All</option>${S.areas.map((a) => `<option ${a === qArea ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></label>
+      <button onclick="window.print()">Print / PDF</button>
+      <a class="button" href="/api/quarter.md?${qs}" download>Download Markdown</a>
+    </div>
+    <article class="report panel">
+      <h1>${d.label} at a Glance: ${esc(qArea || "All areas")}</h1>
+      <p class="muted">${dayStr(d.start)} to ${dayStr(last)}${d.in_progress ? " (quarter in progress, figures to date)" : ""} · compared with ${d.previous_label}</p>
+      <div class="tiles">
+        ${tile(s.received, "received", p.received)}
+        ${tile(s.delivered, "delivered", p.delivered)}
+        ${tile(fmtDays(s.median_turnaround), "median turnaround", p.median_turnaround, fmtDays)}
+        ${tile(fmtDays(s.median_active), "median active time", p.median_active, fmtDays)}
+        ${tile(pct(s.share_waiting), "of time waiting on others", p.share_waiting, pct)}
+        ${tile(s.reopened, "reopened", p.reopened)}
+      </div>
+      <section><h2>By month</h2><div class="grid2 q-months"><div>
+        ${months.length ? barChart(months.map((m) => ({ label: m.month.split(" ")[0], tip: m.month })), [{ name: "Received", color: "var(--series-1)", values: months.map((m) => m.received) }, { name: "Delivered", color: "var(--series-2)", values: months.map((m) => m.delivered) }], { height: 170 }) : ""}</div>
+        <table><thead><tr><th>Month</th><th class="num">Received</th><th class="num">Delivered</th></tr></thead><tbody>${d.months.map((m) => `<tr><td>${m.month}</td><td class="num">${m.future ? "–" : m.received}</td><td class="num">${m.future ? "–" : m.delivered}</td></tr>`).join("")}</tbody></table>
+      </div></section>
+      <div class="grid2">
+        ${qArea ? "" : `<section><h2>By area</h2>${groupTable(d.by_area, "Area")}</section>`}
+        <section><h2>By requester</h2>${groupTable(d.by_requester, "Requester")}</section>
+      </div>
+      <section><h2>Delivered (${d.delivered.length})</h2>${d.delivered.length ? `<div class="table-wrap"><table><thead><tr><th>Item</th><th>Delivered</th><th class="num">Turnaround</th><th class="num">Active</th><th class="num">Waiting</th><th class="num">Reopens</th></tr></thead><tbody>${d.delivered.map((x) => `<tr><td><a href="#/item/${x.id}">${esc(x.title)}</a> <span class="muted">${esc(x.area)}${x.requester ? " · " + esc(x.requester) : ""}</span></td><td>${dayStr(x.delivered)}</td><td class="num">${fmtDays(x.turnaround_days)}</td><td class="num">${fmtDays(x.active_days)}</td><td class="num">${fmtDays(x.waiting_days)}</td><td class="num">${x.reopens}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">None.</p>`}</section>
+      <section><h2>Decisions</h2>${d.decisions.length ? `<ul>${d.decisions.map((x) => `<li><b>${kindLabel[x.kind]}</b> ${dayStr(x.date)}: <a href="#/item/${x.id}">${esc(x.title)}</a>${x.kind === "parked" && x.park_until ? ` <span class="sub">(review ${dayStr(x.park_until)})</span>` : ""}${x.reason ? ` — ${esc(x.reason)}` : ""}</li>`).join("")}</ul>` : `<p class="muted">No items were parked, dropped or reopened.</p>`}</section>
+      <section><h2>${d.in_progress ? "Open now" : "Carried into next quarter"} (${d.carry_over.length})</h2>${d.carry_over.length ? `<ul>${d.carry_over.map((c) => `<li><a href="#/item/${c.id}">${esc(c.title)}</a> <span class="sub">${STATUS_LABEL[c.status]} · ${esc(c.area)} · ${plural(c.age_days, "day")} old</span></li>`).join("")}</ul>` : `<p class="muted">None.</p>`}</section>
+    </article>`;
+  const go = () => {
+    const np = new URLSearchParams({ q: $("#q-sel").value });
+    if ($("#q-area").value) np.set("area", $("#q-area").value);
+    location.hash = "#/quarter?" + np;
+  };
+  $("#q-sel").onchange = go;
+  $("#q-area").onchange = go;
+  wireTips(view);
 }
 
 // Charts: thin bars, rounded tops, one axis, hover tooltips. series: [{name, color, values}]
@@ -845,11 +971,12 @@ async function route() {
   const params = new URLSearchParams(qs || "");
   const name = path.split("/")[1] || "now";
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.route === name));
-  $("#areas").style.display = ["item", "settings", "report"].includes(name) ? "none" : "";
+  $("#areas").style.display = ["item", "settings", "report", "quarter"].includes(name) ? "none" : "";
   try {
     if (name === "item") await viewItem(path.split("/")[2]);
     else if (name === "review") await viewReview();
     else if (name === "report") await viewReport(params);
+    else if (name === "quarter") await viewQuarter(params);
     else if (name === "stats") await viewStats(params);
     else if (name === "all") await viewAll(params);
     else if (name === "settings") await viewSettings();

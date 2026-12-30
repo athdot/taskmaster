@@ -175,3 +175,18 @@ def test_past_work_syncs_with_its_dates(env):
     assert got["created_at"] == a["created_at"]
     assert [e["at"] for e in got["events"] if e["type"] == "created"] == [a["created_at"]]
     assert round(got["metrics"]["turnaround_days"]) == 10
+
+
+def test_notepad_never_syncs(env):
+    items, sync, work = env["items"], env["sync"], env["work"]
+    a = work(items.create, {"title": "Board pack", "area": "Work", "status": "active"})
+    work(sync.push_once)
+    work(items.set_notepad, a["id"], "confidential meeting notes")
+    assert work(sync.outbox)["pending_changes"] == 0  # the notepad event is local only
+    work(sync.push_once)
+    with env["as_copy"]("personal"):
+        got = env["personal"].get(f"/api/items/{a['id']}").json()
+        assert got["notepad"] == "" and "notepad" not in [e["type"] for e in got["events"]]
+        # The personal copy can keep its own notes on the synced outline.
+        r = env["personal"].put(f"/api/items/{a['id']}/notepad", json={"text": "plan Tuesday"})
+        assert r.status_code == 200

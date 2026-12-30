@@ -41,7 +41,11 @@ Each item is in exactly one state:
   at intake. The history marks them "logged later".
 - **Ranking.** Drag the handle (⋮⋮) on the Now page. There is one order across all open
   items. Each move can carry an optional reason, which appears in the sync report.
-- **Notes** on any item. A note counts as an update.
+- **Journal entries** on any item: dated progress updates, shown in the history and the
+  sync report. An entry counts as an update.
+- **Notepad** on every item: free-form working notes (meeting notes, open questions,
+  changes to make), saved automatically. *Add selected lines as steps* turns selected lines
+  into checklist steps. The notepad is searchable, local to its copy and never synced.
 - **Nudges.** Items without an update are flagged after a set number of days:
   - inbox: 2
   - top 3 active: 3
@@ -63,6 +67,16 @@ Each item is in exactly one state:
   - new requests
 
   It prints to PDF. *Mark as reported* starts the next report from that point.
+- **Quarter at a Glance**: one calendar quarter compared with the previous one:
+  - items received and delivered, median turnaround and active time, share of time waiting
+  - month-by-month counts
+  - breakdowns by area, requester and size
+  - every delivered item, with its turnaround
+  - decisions (parked, dropped, reopened) with reasons
+  - what is still open or carried into the next quarter
+- **Print and Markdown**: both reports print to PDF and download as Markdown (for sharing,
+  or as input to an LLM). The Markdown is also available directly:
+  `/api/report.md?area=Work&since=2026-12-01` and `/api/quarter.md?year=2026&q=4&area=Work`.
 - **Stats:**
   - items delivered
   - median turnaround (received → first delivered)
@@ -185,8 +199,8 @@ single page of plain JavaScript with no build step.
 
 - **Done:**
   - intake, states and the event log
-  - notes, steps, ranking and parking
-  - weekly review, sync report and stats
+  - journal entries, notepad, steps, ranking and parking
+  - weekly review, sync report, Quarter at a Glance and stats
   - past work
   - one-way sync between copies
 - **Ideas:**

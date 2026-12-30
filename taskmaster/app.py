@@ -6,10 +6,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, Header, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import db, items, review, stats, sync
+from . import db, export_md, items, quarter, review, stats, sync
 
 STATIC = Path(__file__).parent / "static"
 
@@ -169,6 +169,11 @@ def milestone(item_id: str, data: dict = Body(...), conn: sqlite3.Connection = C
     return items.add_milestone(conn, item_id, data)
 
 
+@app.put("/api/items/{item_id}/notepad")
+def notepad(item_id: str, data: dict = Body(...), conn: sqlite3.Connection = Conn):
+    return items.set_notepad(conn, item_id, data.get("text", ""))
+
+
 @app.post("/api/items/{item_id}/move")
 def move(item_id: str, data: dict = Body(...), conn: sqlite3.Connection = Conn):
     return items.move(conn, item_id, data)
@@ -210,6 +215,34 @@ def review_done(conn: sqlite3.Connection = Conn):
 @app.get("/api/report")
 def get_report(area: str | None = None, since: str | None = None, conn: sqlite3.Connection = Conn):
     return review.report(conn, area=area, since=since)
+
+
+@app.get("/api/report.md")
+def get_report_md(area: str | None = None, since: str | None = None, conn: sqlite3.Connection = Conn):
+    r = review.report(conn, area=area, since=since)
+    return _markdown(export_md.report_md(r), f"status-update-{_slug(area)}-{db.today().isoformat()}.md")
+
+
+@app.get("/api/quarter")
+def get_quarter(area: str | None = None, year: int | None = Query(None), q: int | None = Query(None),
+                conn: sqlite3.Connection = Conn):
+    return quarter.quarter(conn, area=area, year=year, q=q)
+
+
+@app.get("/api/quarter.md")
+def get_quarter_md(area: str | None = None, year: int | None = Query(None), q: int | None = Query(None),
+                   conn: sqlite3.Connection = Conn):
+    qd = quarter.quarter(conn, area=area, year=year, q=q)
+    return _markdown(export_md.quarter_md(qd), f"quarter-{qd['year']}-q{qd['quarter']}-{_slug(area)}.md")
+
+
+def _slug(area):
+    return "".join(c if c.isalnum() else "-" for c in (area or "all").lower()).strip("-") or "all"
+
+
+def _markdown(text, filename):
+    return PlainTextResponse(text, media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @app.post("/api/report/done")
