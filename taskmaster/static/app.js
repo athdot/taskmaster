@@ -1009,7 +1009,7 @@ async function renderSyncPanel() {
   if (o.receives) {
     parts.push(o.received.length
       ? `<p>Receiving from: ${o.received.map((r) => `<b>${esc(r.origin)}</b> (last push ${when(r.last_push_at)}; version ${esc(r.version || "before 0.2.0")}${r.sender_older ? ", older than this copy; updating it is optional" : ""})`).join(", ")}</p>`
-      : `<p class="muted">Ready to receive from other copies. Nothing received yet.</p>`);
+      : `<p class="muted">Ready to receive from other copies. Nothing received yet. After another copy's first sync, it is listed here, with <b>Area owners</b> to choose which areas belong to it.</p>`);
     parts.push(`<label class="check"><input type="checkbox" id="hide-synced" ${S.hide_synced ? "checked" : ""}> Hide items synced from other copies (everywhere: lists, report, stats)</label>`);
     const targets = S.handover_targets || [];
     if (targets.length) {

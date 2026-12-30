@@ -43,6 +43,10 @@
 }
 
 * { box-sizing: border-box; }
+/* Phones: never wider than the screen (iOS browsers enlarge text and give some fields a
+   minimum width of their own). */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { overflow-x: clip; }
 body {
   margin: 0;
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -78,6 +82,8 @@ input, select, textarea {
   border-radius: 8px;
   padding: .45rem .55rem;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 textarea { resize: vertical; }
 label { display: block; font-size: .85rem; color: var(--text-2); margin-bottom: .6rem; }
@@ -85,7 +91,7 @@ label > input, label > select, label > textarea { margin-top: .2rem; color: var(
 label.check { display: flex; gap: .5rem; align-items: center; color: var(--text); }
 label.check input { width: auto; margin: 0; }
 .row { display: flex; gap: .6rem; flex-wrap: wrap; }
-.row > * { flex: 1 1 8rem; }
+.row > * { flex: 1 1 8rem; min-width: 0; }
 
 /* Header */
 .top {
@@ -96,7 +102,8 @@ label.check input { width: auto; margin: 0; }
   border-bottom: 1px solid var(--border);
 }
 .brand { font-weight: 700; color: var(--text); letter-spacing: .01em; }
-#nav { display: flex; gap: .25rem; flex: 1; overflow-x: auto; }
+#nav { display: flex; gap: .25rem; flex: 1; min-width: 0; overflow-x: auto; }
+.top > button, .top > .primary { flex: 0 0 auto; }
 #nav a { padding: .3rem .6rem; border-radius: 6px; color: var(--text-2); white-space: nowrap; }
 #nav a.on { background: var(--surface-2); color: var(--text); font-weight: 600; }
 #nav a:hover { text-decoration: none; color: var(--text); }
@@ -275,3 +282,8 @@ a.button:hover { background: var(--surface-2); }
 }
 .q-months { align-items: start; }
 .q-months svg { max-width: 520px; }
+
+/* iOS zooms the page in when a field with text under 16px is tapped (and stays zoomed). */
+@media (pointer: coarse) {
+  input, select, textarea, label > input, label > select, label > textarea { font-size: 16px; }
+}
