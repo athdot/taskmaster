@@ -105,8 +105,46 @@ label.check input { width: auto; margin: 0; }
 #nav { display: flex; gap: .25rem; flex: 1; min-width: 0; overflow-x: auto; }
 .top > button, .top > .primary { flex: 0 0 auto; }
 #nav a { padding: .3rem .6rem; border-radius: 6px; color: var(--text-2); white-space: nowrap; }
-#nav a.on { background: var(--surface-2); color: var(--text); font-weight: 600; }
+#nav a.on, #nav .navbtn.on { background: var(--surface-2); color: var(--text); font-weight: 600; }
 #nav a:hover { text-decoration: none; color: var(--text); }
+#nav .navbtn { border: 0; background: none; padding: .3rem .6rem; border-radius: 6px; color: var(--text-2);
+  white-space: nowrap; font: inherit; cursor: pointer; flex: 0 0 auto; }
+#nav .navbtn:hover { color: var(--text); background: var(--surface-2); }
+/* Reports menu: a popover (top layer, so the scrolling nav doesn't clip it), placed by app.js. */
+.menu { margin: 0; inset: auto; position: fixed; min-width: 15rem; max-width: calc(100vw - 1rem);
+  padding: .3rem; background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+.menu a { display: block; padding: .55rem .7rem; border-radius: 6px; color: var(--text); }
+.menu a:hover, .menu a.on { background: var(--surface-2); text-decoration: none; }
+.menu a .sub { display: block; font-size: .8rem; color: var(--text-2); }
+
+/* Projects: a colored pill on cards, a colored edge on the card, and group headings. */
+.proj { display: inline-flex; align-items: center; gap: .3rem; padding: 0 .45rem; border-radius: 999px;
+  font-size: .78rem; line-height: 1.45; color: var(--text);
+  background: color-mix(in srgb, var(--pc, var(--text-2)) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pc, var(--text-2)) 45%, transparent); }
+.proj::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--pc, var(--text-2)); }
+.card.has-proj { border-left: 3px solid var(--pc, var(--text-2)); }
+.group-h { display: flex; align-items: center; gap: .4rem; margin: .8rem 0 .35rem; font-size: .82rem;
+  font-weight: 600; color: var(--text-2); text-transform: none; }
+.group-h:first-child { margin-top: .2rem; }
+.group-h .n { font-weight: 400; }
+ul.list + .group-h { margin-top: .9rem; }
+.board .col.parked { grid-column: 1 / -1; }
+.board .col.parked .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
+tr.group-row th { background: var(--surface-2); text-align: left; padding: .3rem .5rem; }
+tr.group-row .group-h { margin: 0; }
+.timeline .edit-ev { margin-left: .4rem; visibility: hidden; }
+.timeline li:hover .edit-ev, .timeline li:focus-within .edit-ev { visibility: visible; }
+@media (pointer: coarse) { .timeline .edit-ev { visibility: visible; } }
+.log-item { margin: .3rem 0 .6rem; }
+.log-item ul { margin: .15rem 0 0; padding-left: 1.1rem; }
+.log-item li { font-size: .9rem; }
+.swatches { display: flex; gap: .3rem; flex-wrap: wrap; }
+.swatch { width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 2px solid transparent; padding: 0;
+  background: var(--pc); cursor: pointer; }
+.swatch.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--surface) inset; }
+.swatch.none { background: var(--surface-2); color: var(--text-2); font-size: .75rem; }
 .areas { display: flex; gap: .35rem; padding: .6rem 1rem 0; flex-wrap: wrap; }
 .chip {
   border: 1px solid var(--border); border-radius: 999px; padding: .15rem .65rem;

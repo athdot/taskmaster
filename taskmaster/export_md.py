@@ -39,6 +39,47 @@ def _who(it) -> str:
     return f" (requested by {_clean(it['requester'])})" if it.get("requester") else ""
 
 
+def log_entry(e: dict) -> str:
+    """One decision-log entry as text, e.g. "Handed off to Dana: waiting for the data"."""
+    k = e["kind"]
+    if k == "handed_off":
+        text = "Handed off" + (f" to {_clean(e['waiting_on'])}" if e.get("waiting_on") else "")
+    elif k == "parked":
+        text = "Parked" + (f" until {_day(e['park_until'])}" if e.get("park_until") else "")
+    elif k == "priority":
+        if e.get("from") and e.get("to"):
+            text = f"Priority {'raised' if e['to'] < e['from'] else 'lowered'} (#{e['from']} → #{e['to']})"
+        else:
+            text = "Priority changed"
+    else:
+        text = LOG_LABEL[k]
+    return text + (f": {_clean(e['reason'])}" if e.get("reason") else "")
+
+
+LOG_LABEL = {"received": "Received", "started": "Started", "resumed": "Resumed", "delivered": "Delivered",
+             "reopened": "Reopened", "dropped": "Dropped", "back_to_inbox": "Moved back to the inbox"}
+
+
+def _log_md(log: list[dict], heading: str) -> list[str]:
+    out = [f"## {heading}", ""]
+    if not log:
+        return out + ["No milestones in this period.", ""]
+    grouped = any(it["project"] for it in log)
+    current = None
+    for it in log:
+        if grouped and it["project"] != current:
+            current = it["project"]
+            out += [f"### {_clean(current) or 'No project'}", ""]
+        out.append(f"- **{_clean(it['title'])}** ({LABEL[it['status']]})")
+        out += [f"  - {_day(e['date'])}: {log_entry(e)}" for e in it["entries"]]
+    return out + [""]
+
+
+def _t(it) -> str:
+    """An item's title, with its project in brackets."""
+    return _clean(it["title"]) + (f" [{_clean(it['project'])}]" if it.get("project") else "")
+
+
 def report_md(r: dict) -> str:
     title = r["area"] or "All areas"
     out = [f"# {title}: status update", "",
@@ -59,34 +100,21 @@ def report_md(r: dict) -> str:
         out.append("")
 
     section("Delivered", r["delivered"],
-            lambda it: f"{_clean(it['title'])}{_who(it)}, delivered {_day(it['delivered_at'])}")
+            lambda it: f"{_t(it)}{_who(it)}, delivered {_day(it['delivered_at'])}")
     section("In progress, in priority order", r["active"],
-            lambda it: f"{_clean(it['title'])}{_who(it)}" + (f", due {_day(it['due'])}" if it["due"] else ""),
+            lambda it: f"{_t(it)}{_who(it)}" + (f", due {_day(it['due'])}" if it["due"] else ""),
             numbered=True)
     section("Waiting on others", r["waiting"],
-            lambda it: f"{_clean(it['title'])}{_who(it)}: waiting on {_clean(it['waiting_on'])}, "
+            lambda it: f"{_t(it)}{_who(it)}: waiting on {_clean(it['waiting_on'])}, "
                        f"{it.get('waiting_days', 0)} days")
-    if r["decisions"]:
-        out.extend(["## Priority decisions", ""])
-        for d in r["decisions"]:
-            why = f": {_clean(d['detail'])}" if d["detail"] else ""
-            if d["type"] == "rank":
-                way = "raised" if (d["meta"].get("to") or 0) < (d["meta"].get("from") or 0) else "lowered"
-                out.append(f"- {_clean(d['title'])}: priority {way} (#{d['meta'].get('from')} → #{d['meta'].get('to')}){why}")
-            elif d["type"] == "reopened":
-                out.append(f"- {_clean(d['title'])}: reopened{why}")
-            elif d["to_status"] == "parked":
-                out.append(f"- {_clean(d['title'])}: parked until {_day(d['meta'].get('park_until'))}{why}")
-            else:
-                out.append(f"- {_clean(d['title'])}: dropped{why}")
-        out.append("")
+    out.extend(_log_md(r["log"], "Decision log"))
     section("New requests", r["new"],
-            lambda it: f"{_clean(it['title'])}{_who(it)}, {LABEL[it['status']].lower()}")
+            lambda it: f"{_t(it)}{_who(it)}, {LABEL[it['status']].lower()}")
     if r["inbox"]:
-        section("Not started yet", r["inbox"], lambda it: f"{_clean(it['title'])}{_who(it)}")
+        section("Not started yet", r["inbox"], lambda it: f"{_t(it)}{_who(it)}")
     if r["parked"]:
         section("Parked", r["parked"],
-                lambda it: f"{_clean(it['title'])}: {_clean(it['park_reason'])}; review {_day(it['park_until'])}")
+                lambda it: f"{_t(it)}: {_clean(it['park_reason'])}; review {_day(it['park_until'])}")
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -124,33 +152,27 @@ def quarter_md(qd: dict) -> str:
     table("By area", qd["by_area"], "Area")
     table("By requester", qd["by_requester"], "Requester")
     table("By size", qd["by_size"], "Size")
+    table("By project", qd.get("by_project") or [], "Project")
 
     out += ["", f"## Delivered ({len(qd['delivered'])})", ""]
     if qd["delivered"]:
         out += ["| Item | Area | Received | Delivered | Turnaround | Active | Waiting | Reopens |",
                 "| --- | --- | --- | --- | ---: | ---: | ---: | ---: |"]
         for d in qd["delivered"]:
-            out.append(f"| {_cell(d['title'])} | {_cell(d['area'])} | {_day(d['received'])} | {_day(d['delivered'])} "
+            out.append(f"| {_cell(_t(d))} | {_cell(d['area'])} | {_day(d['received'])} | {_day(d['delivered'])} "
                        f"| {_days(d['turnaround_days'])} | {_days(d['active_days'])} | {_days(d['waiting_days'])} | {d['reopens']} |")
     else:
         out.append("None.")
     if qd["longest"]:
         out += ["", "## Longest turnaround", ""]
-        out += [f"- {_clean(d['title'])}: {_days(d['turnaround_days'])}" for d in qd["longest"]]
-    out += ["", "## Decisions", ""]
-    if qd["decisions"]:
-        for d in qd["decisions"]:
-            extra = f" (review {_day(d['park_until'])})" if d["kind"] == "parked" and d["park_until"] else ""
-            why = f": {_clean(d['reason'])}" if d["reason"] else ""
-            out.append(f"- {_day(d['date'])}, {_clean(d['title'])}: {d['kind']}{extra}{why}")
-    else:
-        out.append("No items were parked, dropped or reopened.")
+        out += [f"- {_t(d)}: {_days(d['turnaround_days'])}" for d in qd["longest"]]
+    out += [""] + _log_md(qd["log"], "Decision log")
     label = "Open now" if qd["in_progress"] else "Carried into next quarter"
     counts = ", ".join(f"{n} {LABEL[k].lower()}" for k, n in qd["carry_counts"].items())
     out += ["", f"## {label} ({len(qd['carry_over'])}{': ' + counts if counts else ''})", ""]
     if qd["carry_over"]:
         for c in qd["carry_over"]:
-            out.append(f"- {_clean(c['title'])} ({LABEL[c['status']]}, {_clean(c['area'])}, received {_day(c['received'])}, {c['age_days']} days old)")
+            out.append(f"- {_t(c)} ({LABEL[c['status']]}, {_clean(c['area'])}, received {_day(c['received'])}, {c['age_days']} days old)")
     else:
         out.append("None.")
     return "\n".join(out).rstrip() + "\n"

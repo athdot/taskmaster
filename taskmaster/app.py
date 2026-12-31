@@ -10,7 +10,7 @@ from fastapi import Body, Depends, FastAPI, Header, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, db, export_md, handover, items, quarter, review, stats, sync
+from . import __version__, db, export_md, handover, items, quarter, review, stats, sync, workdays
 
 STATIC = Path(__file__).parent / "static"
 
@@ -113,7 +113,8 @@ def get_settings(conn: sqlite3.Connection = Conn):
             "sizes": items.SIZES, "today": db.today().isoformat(),
             "sync_share": sync.share(conn), "sends": bool(sync.SYNC_URL),
             "handover_targets": handover.targets(conn) if sync.receives() else [],
-            "area_owner": handover.area_owners(conn) if sync.receives() else {}}
+            "area_owner": handover.area_owners(conn) if sync.receives() else {},
+            "projects": items.projects(conn), "holiday_presets": workdays.PRESETS}
 
 
 @app.put("/api/settings")
@@ -126,6 +127,10 @@ def put_settings(data: dict = Body(...), conn: sqlite3.Connection = Conn):
     if "nudge" in data:
         nudge = {k: int(v) for k, v in data["nudge"].items() if k in db.DEFAULT_NUDGE and int(v) > 0}
         db.set_meta(conn, "nudge", nudge)
+    if "workdays" in data:
+        db.set_meta(conn, "workdays", workdays.check(data["workdays"], db.settings(conn)["areas"]))
+    if isinstance(data.get("project_colors"), dict):
+        items.set_project_colors(conn, data["project_colors"])
     if "hide_synced" in data:
         db.set_meta(conn, "hide_synced", bool(data["hide_synced"]))
     if isinstance(data.get("area_owner"), dict) and sync.receives():
@@ -145,8 +150,8 @@ def board(area: str | None = None, conn: sqlite3.Connection = Conn):
 
 @app.get("/api/items")
 def list_items(status: str | None = None, area: str | None = None, q: str | None = None,
-               conn: sqlite3.Connection = Conn):
-    return items.listing(conn, status=status, area=area, q=q)
+               project: str | None = None, conn: sqlite3.Connection = Conn):
+    return items.listing(conn, status=status, area=area, q=q, project=project)
 
 
 @app.post("/api/items", status_code=201)
@@ -175,8 +180,9 @@ def cancel_remote_action(action_id: int, conn: sqlite3.Connection = Conn):
 def get_item(item_id: str, conn: sqlite3.Connection = Conn):
     item = items.get(conn, item_id)
     row = items.decorate(conn, [items.get(conn, item_id, full=False)])[0]
-    return {**item, **{k: row[k] for k in ("position", "idle_days", "stale", "nudge_after")},
-            "metrics": stats.item_metrics(item, sorted(item["events"], key=lambda e: (e["at"], e["id"])))}
+    return {**item, **{k: row[k] for k in ("position", "idle_days", "stale", "nudge_after", "workdays")},
+            "metrics": stats.item_metrics(item, sorted(item["events"], key=lambda e: (e["at"], e["id"])),
+                                          workdays.Calendar.load(conn))}
 
 
 @app.patch("/api/items/{item_id}")
@@ -202,6 +208,16 @@ def note(item_id: str, data: dict = Body(...), conn: sqlite3.Connection = Conn):
 @app.post("/api/items/{item_id}/milestones")
 def milestone(item_id: str, data: dict = Body(...), conn: sqlite3.Connection = Conn):
     return items.add_milestone(conn, item_id, data)
+
+
+@app.patch("/api/items/{item_id}/events/{event_id}")
+def edit_event(item_id: str, event_id: int, data: dict = Body(...), conn: sqlite3.Connection = Conn):
+    return items.edit_event(conn, item_id, event_id, data)
+
+
+@app.delete("/api/items/{item_id}/events/{event_id}")
+def delete_event(item_id: str, event_id: int, conn: sqlite3.Connection = Conn):
+    return items.delete_event(conn, item_id, event_id)
 
 
 @app.put("/api/items/{item_id}/notepad")

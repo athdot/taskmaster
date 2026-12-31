@@ -33,12 +33,17 @@ work = ["Monthly sales report", "Customer churn analysis", "Dashboard refresh",
         "Data dictionary for the warehouse", "Automate weekly status email", "Audit sample extract",
         "Survey response cleanup", "Pricing lookup table", "Hiring pipeline tracker", "Vendor spend summary",
         "Migrate report to new schema", "Support ticket trends", "Ops capacity model"]
+# Project tags for some of the work items (groups and colors in the UI).
+project = {"Monthly sales report": "Sales reporting", "Q4 KPI deck numbers": "Sales reporting",
+           "Ad-hoc pull: orders by region": "Sales reporting", "Customer churn analysis": "Retention",
+           "Survey response cleanup": "Retention", "Data dictionary for the warehouse": "Warehouse",
+           "Migrate report to new schema": "Warehouse", "Fix duplicate rows in invoices view": "Warehouse"}
 
 for i, title in enumerate(work * 2):
     advance(random.uniform(10, 60))
     it = items.create(conn, {"title": title if i < len(work) else title + " (v2)", "area": "Work",
                              "requester": random.choice(people), "source": random.choice(items.SOURCES[:5]),
-                             "size": random.choice(items.SIZES[:3])})
+                             "size": random.choice(items.SIZES[:3]), "project": project.get(title, "")})
     if clock[0] > datetime.now(UTC) - timedelta(days=3):
         break
     advance(random.uniform(1, 30))
@@ -59,8 +64,8 @@ for i, title in enumerate(work * 2):
             items.set_status(conn, it["id"], {"status": "delivered"})
 
 clock[0] = datetime.now(UTC) - timedelta(days=2)
-for t, a, extra in [("Statistics problem set 1", "Study", {"due": (db.today() + timedelta(days=4)).isoformat()}),
-                    ("Read chapters 1-2", "Study", {}),
+for t, a, extra in [("Statistics problem set 1", "Study", {"project": "Statistics course", "due": (db.today() + timedelta(days=4)).isoformat()}),
+                    ("Read chapters 1-2", "Study", {"project": "Statistics course"}),
                     ("Finish the garden shed", "Projects", {"size": "L"}),
                     ("File quarterly taxes", "Home", {"due": (db.today() + timedelta(days=10)).isoformat()}),
                     ("Dinner party", "Personal", {"checklist": ["Pick a date", "Invite list", "Menu", "Send invites"]}),

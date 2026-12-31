@@ -45,8 +45,12 @@ Each item is in exactly one state:
 
 ### Features
 
-- **Intake** (`+ New` or the `N` key): title, Pertains to (ticket, product or client),
-  area, requester, source (verbal, email, chat, …), size, due date, notes and steps.
+- **Intake** (`+ New` or the `N` key): title, project, Pertains to (ticket, product or
+  client), area, requester, source (verbal, email, chat, …), size, due date, notes and steps.
+- **Projects.** An optional project tag groups related items. Each project keeps one color
+  (changeable in Settings), shown as a pill and a colored edge on its cards. Lists where
+  priority doesn't apply are grouped by project: waiting, inbox and parked on the Now page,
+  the weekly review, the reports and the All page (with a project filter).
 - **Optional due dates.** An item's position in the ranking sets its priority, and nudges
   keep it from going stale. A due date adds "due soon" and "overdue" flags.
 - **Past work.** In the `+ New` form, *Already happened? Log past work* takes the date the
@@ -58,6 +62,13 @@ Each item is in exactly one state:
   On an existing item, *+ Past milestone* adds one later, and *Received* can be set to an
   earlier date. Stats treat backdated entries the same as live ones, including the workload
   at intake. The history marks them "logged later".
+- **Corrections.** *Edit* on any milestone or journal entry in an item's history changes its
+  type, date, reason, hand-off or review date, or removes it. The whole history is checked
+  again; nothing is saved if it no longer adds up. Corrections reach a receiving copy at the
+  next sync.
+- **Working days.** In the areas chosen in Settings, day counts (turnaround, active and
+  waiting time, "updated 3d ago", the nudges) leave out weekends and holidays: US federal
+  holidays, none, and any extra days off. Other areas count calendar days.
 - **Ranking.** Drag the handle (⋮⋮) on the Now page. There is one order across all open
   items. Each move can carry an optional reason, which appears in the sync report.
 - **Journal entries** on any item: dated progress updates, shown in the history and the
@@ -72,7 +83,9 @@ Each item is in exactly one state:
   - waiting: 5 (a reminder to follow up)
 
   These limits can be changed in Settings or per item.
-- **Weekly review** lists the items that need a decision:
+- **Now** is the working view: everything open, active items in priority order, plus the
+  parked items with their review dates.
+- **Weekly review** is a periodic check that lists only the items that need a decision:
   - parked items whose review date has arrived
   - the inbox
   - stale items and follow-ups
@@ -82,17 +95,19 @@ Each item is in exactly one state:
   - what was delivered
   - work in progress, in priority order
   - who each waiting item is with, and for how long
-  - priority decisions (re-ranks, parks, drops, reopens) with their reasons
+  - the decision log: every milestone in the period, item by item (hand-offs, resumes,
+    deliveries, reopens, priority changes, parking and drops), with reasons
   - new requests
 
   It prints to PDF. *Mark as reported* starts the next report from that point.
 - **Quarter at a Glance**: one calendar quarter compared with the previous one:
   - items received and delivered, median turnaround and active time, share of time waiting
   - month-by-month counts
-  - breakdowns by area, requester and size
+  - breakdowns by area, requester, size and project
   - every delivered item, with its turnaround
-  - decisions (parked, dropped, reopened) with reasons
+  - the decision log for the quarter
   - what is still open or carried into the next quarter
+  Both are under *Reports* in the menu.
 - **Print and Markdown**: both reports print to PDF and download as Markdown (for sharing,
   or as input to an LLM). The Markdown is also available directly:
   `/api/report.md?area=Work&since=2026-12-01` and `/api/quarter.md?year=2026&q=4&area=Work`.
@@ -191,7 +206,7 @@ The sending copy pushes only the **outline** of its items:
 
 Two switches in the sending copy's Settings add more, both off by default:
 
-- **Also share titles**
+- **Also share titles** (and project names)
 - **Also share journal entries** and the reasons given for status and priority changes
 
 Never sent, whatever the switches say: **Pertains to** (a field for the sensitive context of

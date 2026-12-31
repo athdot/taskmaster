@@ -18,6 +18,8 @@ if not re.fullmatch(r"[a-z0-9_-]{1,32}", INSTANCE):
 TZ = ZoneInfo(os.environ["TZ"]) if os.environ.get("TZ") else datetime.now().astimezone().tzinfo
 
 DEFAULT_AREAS = ["Work", "Study", "Projects", "Home", "Personal"]  # editable in Settings
+# Day counts in these areas skip weekends and holidays (Settings). holidays: "" or "us".
+DEFAULT_WORKDAYS = {"areas": [], "holidays": "", "extra": []}
 DEFAULT_NUDGE = {"inbox": 2, "active": 7, "active_top": 3, "waiting": 5}
 
 SCHEMA = """
@@ -157,6 +159,17 @@ def _migrate(conn) -> None:
         done_at TEXT
     )""")
     conn.execute("CREATE INDEX IF NOT EXISTS remote_actions_state ON remote_actions(origin, state)")
+    # 0.4.0: a project tag per item, and events replaced or removed here (edited milestones),
+    # so the receiving copy can drop its copy of the old event.
+    if "project" not in _columns(conn, "items"):
+        conn.execute("ALTER TABLE items ADD COLUMN project TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS items_project ON items(project)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS sync_deleted_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id INTEGER NOT NULL,
+        item_id TEXT NOT NULL,
+        at TEXT NOT NULL
+    )""")
 
 
 def origin_sql(conn, alias: str = "") -> str:
@@ -186,6 +199,8 @@ def settings(conn: sqlite3.Connection) -> dict:
         "nudge": {**DEFAULT_NUDGE, **get_meta(conn, "nudge", {})},
         "instance": INSTANCE,
         "hide_synced": get_meta(conn, "hide_synced", False),
+        "workdays": {**DEFAULT_WORKDAYS, **get_meta(conn, "workdays", {})},
+        "project_colors": get_meta(conn, "project_colors", {}),
     }
 
 

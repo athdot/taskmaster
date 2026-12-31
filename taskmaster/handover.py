@@ -20,7 +20,7 @@ import json
 
 from . import db, items
 
-ITEM_FIELDS = ("id", "title", "pertains_to", "description", "area", "requester", "source", "size",
+ITEM_FIELDS = ("id", "title", "project", "pertains_to", "description", "area", "requester", "source", "size",
                "due", "nudge_days", "notepad", "created_at")
 # Event types copied with a handed-over item (rank events refer to this copy's ranking).
 EVENT_TYPES = ("created", "status", "reopened", "note", "step", "edit")

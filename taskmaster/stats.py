@@ -5,12 +5,15 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 
 from . import db
+from .workdays import Calendar
 
 DAY = 86400.0
 
 
-def _timeline(events: list[dict], end: datetime) -> dict:
-    """Seconds spent in each status, from the item's status-changing events."""
+def _timeline(events: list[dict], end: datetime, cal: Calendar | None = None, area=None) -> dict:
+    """Seconds spent in each status, from the item's status-changing events (working time
+    only, for areas that count working days)."""
+    span = (lambda a, b: cal.seconds(a, b, area)) if cal else (lambda a, b: (b - a).total_seconds())
     spent = defaultdict(float)
     cur, since = None, None
     for e in events:
@@ -18,10 +21,10 @@ def _timeline(events: list[dict], end: datetime) -> dict:
             continue
         t = db.parse_ts(e["at"])
         if cur is not None:
-            spent[cur] += (t - since).total_seconds()
+            spent[cur] += span(since, t)
         cur, since = e["to_status"], t
     if cur is not None and cur not in ("delivered", "dropped"):
-        spent[cur] += (end - since).total_seconds()
+        spent[cur] += span(since, end)
     return spent
 
 
@@ -34,12 +37,14 @@ def _until_first_delivery(events: list[dict]) -> list[dict]:
     return out
 
 
-def item_metrics(item: dict, events: list[dict]) -> dict:
-    """Turnaround = created to first delivery. On me = inbox + active time in that span."""
+def item_metrics(item: dict, events: list[dict], cal: Calendar | None = None) -> dict:
+    """Turnaround = created to first delivery. On me = inbox + active time in that span.
+    In areas that count working days, weekends and holidays are left out."""
     first = item["first_delivered_at"]
     end = db.parse_ts(first) if first else datetime.now(db.TZ)
-    spent = _timeline(_until_first_delivery(events), end)
-    total = (end - db.parse_ts(item["created_at"])).total_seconds()
+    spent = _timeline(_until_first_delivery(events), end, cal, item["area"])
+    start = db.parse_ts(item["created_at"])
+    total = cal.seconds(start, end, item["area"]) if cal else (end - start).total_seconds()
     return {
         "turnaround_days": total / DAY if first else None,
         "on_me_days": (spent["inbox"] + spent["active"]) / DAY,
@@ -117,9 +122,10 @@ def compute(conn, *, area=None, days=90) -> dict:
     for e in conn.execute("SELECT item_id, at, type, from_status, to_status FROM events ORDER BY at, id"):
         ev_by_item[e["item_id"]].append(dict(e))
 
+    cal = Calendar.load(conn)
     delivered = []
     for it in items:
-        it["m"] = item_metrics(it, ev_by_item[it["id"]])
+        it["m"] = item_metrics(it, ev_by_item[it["id"]], cal)
         if it["first_delivered_at"] and db.local_date(it["first_delivered_at"]) >= since:
             delivered.append(it)
 
@@ -140,6 +146,7 @@ def compute(conn, *, area=None, days=90) -> dict:
     return {
         "area": area,
         "days": days,
+        "workday_areas": sorted(cal.areas),
         "since": since.isoformat(),
         "summary": _summary(delivered),
         "share_waiting": round(total_wait / (total_me + total_wait), 3) if (total_me + total_wait) else None,
@@ -155,7 +162,8 @@ def compute(conn, *, area=None, days=90) -> dict:
             "waiting": sum(1 for i in open_items if i["status"] == "waiting"),
             "parked": len(parked),
             "oldest_open": {"id": oldest["id"], "title": oldest["title"],
-                            "days": (today - db.local_date(oldest["created_at"])).days} if oldest else None,
+                            "days": cal.days_between(db.local_date(oldest["created_at"]), today,
+                                                     oldest["area"])} if oldest else None,
         },
         "delivered": [
             {"id": i["id"], "title": i["title"], "area": i["area"], "size": i["size"],

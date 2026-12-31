@@ -5,6 +5,7 @@ import sqlite3
 from datetime import UTC, date, datetime, time, timedelta
 
 from . import db
+from .workdays import Calendar
 
 # inbox: captured, not triaged yet. active: the ball is with me. waiting: the ball is with
 # someone else. parked: set aside on purpose, comes back on park_until. delivered: handed over
@@ -15,7 +16,7 @@ RANKED = ("active", "waiting")
 SOURCES = ["verbal", "email", "chat", "meeting", "ticket", "self", "other"]
 SIZES = ["S", "M", "L", "XL"]
 
-EDITABLE = {"title", "pertains_to", "description", "area", "requester", "source", "size", "due", "nudge_days"}
+EDITABLE = {"title", "project", "pertains_to", "description", "area", "requester", "source", "size", "due", "nudge_days"}
 
 
 class Invalid(ValueError):
@@ -73,6 +74,8 @@ def _clean(fields: dict) -> dict:
             v = v or ""
             if v and v not in SIZES:
                 raise Invalid(f"Size must be one of: {', '.join(SIZES)}.")
+        elif k == "project":
+            v = " ".join((v or "").split())[:60]
         else:
             v = (v or "").strip()
         out[k] = v
@@ -112,6 +115,7 @@ def create(conn: sqlite3.Connection, data: dict) -> dict:
         "id": db.new_id(),
         "description": "",
         "pertains_to": "",
+        "project": "",
         "requester": "",
         "source": "",
         "size": "",
@@ -361,6 +365,7 @@ def _replay(conn, item_id) -> None:
         "SELECT * FROM events WHERE item_id = ? ORDER BY at, id", (item_id,)).fetchall()
     prev, waiting_on, park, reopens = None, "", (None, ""), 0
     first_del = last_del = last_change = None
+    fixes = {}
     for e in events:
         if e["to_status"] is None:
             continue
@@ -375,8 +380,7 @@ def _replay(conn, item_id) -> None:
             type_ = "reopened" if prev == "delivered" and to in OPEN else "status"
             reopens += type_ == "reopened"
             if (e["type"], e["from_status"]) != (type_, prev):
-                conn.execute("UPDATE events SET type = ?, from_status = ? WHERE id = ?",
-                             (type_, prev, e["id"]))
+                fixes[e["id"]] = {"type": type_, "from_status": prev}
         waiting_on = meta.get("waiting_on", "") if to == "waiting" else ""
         if to == "parked":
             park = (meta.get("park_until"), e["detail"])
@@ -385,6 +389,13 @@ def _replay(conn, item_id) -> None:
         prev, last_change = to, e["at"]
     if prev == "parked" and not park[0]:
         raise Invalid("The item ends up parked, so a review date is required.")
+    # Corrected events get new ids; events sharing their time are re-issued after them, in
+    # order, so that "ORDER BY at, id" keeps the same sequence.
+    redo_at = set()
+    for e in events:
+        if e["id"] in fixes or e["at"] in redo_at:
+            _reissue(conn, e, **fixes.get(e["id"], {}))
+            redo_at.add(e["at"])
     upd = {
         "status": prev,
         "waiting_on": waiting_on,
@@ -404,6 +415,105 @@ def _replay(conn, item_id) -> None:
         upd["rank"] = None
     conn.execute(f"UPDATE items SET {', '.join(f'{k} = ?' for k in upd)} WHERE id = ?",
                  (*upd.values(), item_id))
+
+
+# Editing the history ------------------------------------------------------------------------
+# An event is never changed in place: it is replaced by a new one (new id) and the old id is
+# recorded in sync_deleted_events, so a receiving copy that already has it drops its copy.
+
+EDITABLE_EVENTS = ("status", "reopened", "note")
+
+
+def _reissue(conn, ev, **changes) -> int:
+    row = {k: ev[k] for k in ("item_id", "at", "type", "from_status", "to_status", "detail", "meta")}
+    row.update(changes)
+    cur = conn.execute(
+        f"INSERT INTO events({', '.join(row)}) VALUES({', '.join('?' * len(row))})", tuple(row.values()))
+    _drop_event(conn, ev)
+    return cur.lastrowid
+
+
+def _drop_event(conn, ev) -> None:
+    conn.execute("DELETE FROM events WHERE id = ?", (ev["id"],))
+    conn.execute("INSERT INTO sync_deleted_events(event_id, item_id, at) VALUES(?, ?, ?)",
+                 (ev["id"], ev["item_id"], db.now()))
+
+
+def _editable_event(conn, item_id, event_id):
+    _own(conn, item_id)
+    ev = conn.execute("SELECT * FROM events WHERE id = ? AND item_id = ?", (event_id, item_id)).fetchone()
+    if not ev:
+        raise KeyError(f"milestone {event_id}")
+    if ev["type"] not in EDITABLE_EVENTS:
+        raise Invalid("Only milestones and journal entries can be changed. "
+                      "Change the received date in Details.")
+    return ev
+
+
+def edit_event(conn, item_id, event_id: int, data: dict) -> dict:
+    """Correct a milestone or journal entry: its type, date, reason, hand-off or review date."""
+    ev = _editable_event(conn, item_id, event_id)
+    meta = json.loads(ev["meta"] or "{}")
+    kind = data.get("status") or ("note" if ev["type"] == "note" else ev["to_status"])
+    if kind not in MILESTONES:
+        raise Invalid(f"The type must be one of: {', '.join(MILESTONES)}.")
+    at = ev["at"]
+    if data.get("at"):
+        at = _past_ts(data["at"], "date")
+        created = conn.execute("SELECT at FROM events WHERE item_id = ? AND type = 'created'",
+                               (item_id,)).fetchone()["at"]
+        if at < created:
+            raise Invalid(f"The date is before the item was received ({db.local_date(created).isoformat()}).")
+        meta["backdated"] = True
+    reason = (data["reason"] if "reason" in data else ev["detail"]) or ""
+    reason = reason.strip()
+    new_meta = {k: meta[k] for k in ("backdated",) if meta.get(k)}
+    new_meta["edited"] = db.now()
+    if kind == "note":
+        if not reason:
+            raise Invalid("The journal entry is empty.")
+        fields = {"type": "note", "from_status": None, "to_status": None}
+    else:
+        if kind == "waiting":
+            new_meta["waiting_on"] = (data.get("waiting_on", meta.get("waiting_on")) or "").strip()
+            if not new_meta["waiting_on"]:
+                raise Invalid("Specify who the item was handed off to.")
+        if kind == "parked":
+            if not reason:
+                raise Invalid("Parking requires a reason.")
+            pu = data.get("park_until", meta.get("park_until"))
+            if pu:
+                new_meta["park_until"] = _check_date(pu, "review date")
+        if kind == "dropped" and not reason:
+            raise Invalid("Dropping requires a reason.")
+        # type and from_status are set by the replay.
+        fields = {"type": "status", "to_status": kind, "from_status": ev["from_status"]}
+    try:
+        _reissue(conn, ev, at=at, detail=reason, meta=json.dumps(new_meta), **fields)
+        _replay(conn, item_id)
+    except Exception:
+        conn.rollback()
+        raise
+    _touch(conn, item_id)
+    conn.commit()
+    return get(conn, item_id)
+
+
+def delete_event(conn, item_id, event_id: int) -> dict:
+    ev = _editable_event(conn, item_id, event_id)
+    try:
+        _drop_event(conn, ev)
+        _replay(conn, item_id)
+    except Exception:
+        conn.rollback()
+        raise
+    _touch(conn, item_id)
+    conn.commit()
+    return get(conn, item_id)
+
+
+def _touch(conn, item_id) -> None:
+    conn.execute("UPDATE items SET updated_at = ? WHERE id = ?", (db.now(), item_id))
 
 
 NOTEPAD_MAX = 100_000
@@ -500,7 +610,8 @@ def rank_reason(conn, item_id, reason: str) -> None:
     ).fetchone()
     if not row:
         raise Invalid("There is no priority change to annotate.")
-    conn.execute("UPDATE events SET detail = ? WHERE id = ?", ((reason or "").strip(), row["id"]))
+    ev = conn.execute("SELECT * FROM events WHERE id = ?", (row["id"],)).fetchone()
+    _reissue(conn, ev, detail=(reason or "").strip())
     conn.commit()
 
 
@@ -552,6 +663,47 @@ def delete_check(conn, item_id, check_id) -> dict:
     return get(conn, item_id)
 
 
+# Projects ----------------------------------------------------------------------------------
+# A project tag groups items about the same thing. Each project keeps one color slot (0-7 of
+# the categorical palette) for good, in the order projects first appear, preferring slots no
+# area uses; after eight, new projects are uncolored (gray) unless a slot is set in Settings.
+
+PROJECT_SLOTS = 8
+
+
+def projects(conn) -> list[dict]:
+    rows = conn.execute(
+        "SELECT project AS name, COUNT(*) AS n, SUM(status IN ('inbox','active','waiting','parked')) AS open, "
+        "MIN(created_at) AS first, MIN(rowid) AS seq FROM items WHERE project != ''" + db.origin_sql(conn) +
+        " GROUP BY project ORDER BY first, seq").fetchall()
+    colors = dict(db.get_meta(conn, "project_colors", {}))
+    used = {v for v in colors.values() if isinstance(v, int)}
+    # Colors not taken by an area first (areas use slots 0, 1, ... in their order).
+    n_areas = len(db.settings(conn)["areas"])
+    order = [i for i in range(PROJECT_SLOTS) if i >= n_areas] + list(range(min(n_areas, PROJECT_SLOTS)))
+    changed = False
+    for r in rows:
+        if r["name"] not in colors:
+            free = next((i for i in order if i not in used), None)
+            colors[r["name"]] = free
+            used.add(free)
+            changed = True
+    if changed:
+        db.set_meta(conn, "project_colors", colors)
+        conn.commit()
+    return [{"name": r["name"], "items": r["n"], "open": r["open"], "color": colors.get(r["name"])}
+            for r in sorted(rows, key=lambda r: r["name"].lower())]
+
+
+def set_project_colors(conn, new: dict) -> None:
+    colors = dict(db.get_meta(conn, "project_colors", {}))
+    for name, slot in new.items():
+        if slot is not None and (not isinstance(slot, int) or not 0 <= slot < PROJECT_SLOTS):
+            raise Invalid(f"Color for {name!r} must be 0 to {PROJECT_SLOTS - 1}, or none.")
+        colors[str(name)] = slot
+    db.set_meta(conn, "project_colors", colors)
+
+
 # Lists -------------------------------------------------------------------------------------
 
 def nudge_after(item: dict, position: int | None, nudge: dict) -> int | None:
@@ -569,13 +721,15 @@ def nudge_after(item: dict, position: int | None, nudge: dict) -> int | None:
 def decorate(conn, rows: list[dict]) -> list[dict]:
     """Add days since last touch, position in the ranking, staleness and latest note."""
     nudge = db.settings(conn)["nudge"]
+    cal = Calendar.load(conn)
     positions = {r["id"]: i + 1 for i, r in enumerate(ranked(conn, visible=True))}
     today = db.today()
     out = []
     for r in rows:
         r = dict(r)
         r["position"] = positions.get(r["id"])
-        r["idle_days"] = (today - db.local_date(r["touched_at"])).days
+        r["idle_days"] = cal.days_between(db.local_date(r["touched_at"]), today, r["area"])
+        r["workdays"] = cal.applies(r["area"])
         limit = nudge_after(r, r["position"], nudge)
         r["nudge_after"] = limit
         r["stale"] = limit is not None and r["idle_days"] >= limit
@@ -583,7 +737,7 @@ def decorate(conn, rows: list[dict]) -> list[dict]:
             ev = conn.execute(
                 "SELECT at FROM events WHERE item_id = ? AND to_status = 'waiting' "
                 "ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
-            r["waiting_days"] = (today - db.local_date(ev["at"])).days if ev else 0
+            r["waiting_days"] = cal.days_between(db.local_date(ev["at"]), today, r["area"]) if ev else 0
         note = conn.execute(
             "SELECT detail, at FROM events WHERE item_id = ? AND type = 'note' "
             "ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
@@ -596,7 +750,7 @@ def decorate(conn, rows: list[dict]) -> list[dict]:
     return out
 
 
-def listing(conn, *, status=None, area=None, q=None, limit=500) -> list[dict]:
+def listing(conn, *, status=None, area=None, q=None, project=None, limit=500) -> list[dict]:
     sql, args = "SELECT * FROM items WHERE 1=1" + db.origin_sql(conn), []
     if status:
         statuses = status.split(",")
@@ -605,10 +759,13 @@ def listing(conn, *, status=None, area=None, q=None, limit=500) -> list[dict]:
     if area:
         sql += " AND area = ?"
         args.append(area)
+    if project is not None:
+        sql += " AND project = ?"
+        args.append(project)
     if q:
         sql += (" AND (title LIKE ? OR description LIKE ? OR requester LIKE ? OR waiting_on LIKE ?"
-                " OR notepad LIKE ? OR pertains_to LIKE ?)")
-        args += [f"%{q}%"] * 6
+                " OR notepad LIKE ? OR pertains_to LIKE ? OR project LIKE ?)")
+        args += [f"%{q}%"] * 7
     sql += " ORDER BY CASE WHEN rank IS NULL THEN 1 ELSE 0 END, rank, updated_at DESC LIMIT ?"
     args.append(limit)
     return decorate(conn, [dict(r) for r in conn.execute(sql, args)])
@@ -625,6 +782,7 @@ def board(conn, area=None) -> dict:
         "waiting": pick("waiting"),
         "inbox": sorted(pick("inbox"), key=lambda r: r["created_at"]),
         "parked_back": parked_back,
+        "parked": sorted(pick("parked"), key=lambda r: r["park_until"] or "9999"),
         "due_soon": [r for r in listing(conn, status=",".join(OPEN), area=area)
                      if r["due"] and r["due"] <= soon],
         "today": today.isoformat(),

@@ -9,7 +9,8 @@ import statistics
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time
 
-from . import db, items, stats
+from . import db, items, review, stats
+from .workdays import Calendar
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -90,8 +91,9 @@ def quarter(conn, *, area=None, year=None, q=None) -> dict:
             e = dict(e)
             e["meta"] = json.loads(e["meta"] or "{}")
             ev_by_item[e["item_id"]].append(e)
+    cal = Calendar.load(conn)
     for r in rows:
-        r["m"] = stats.item_metrics(r, ev_by_item[r["id"]])
+        r["m"] = stats.item_metrics(r, ev_by_item[r["id"]], cal)
 
     def delivered_in(a, b):
         return [r for r in rows if r["first_delivered_at"] and a <= r["first_delivered_at"] < b]
@@ -132,7 +134,7 @@ def quarter(conn, *, area=None, year=None, q=None) -> dict:
 
     def brief(r):
         return {"id": r["id"], "title": r["title"], "area": r["area"], "requester": r["requester"],
-                "size": r["size"], "origin": r["origin"]}
+                "size": r["size"], "origin": r["origin"], "project": r["project"]}
 
     delivered_list = [
         {**brief(r), "delivered": db.local_date(r["first_delivered_at"]).isoformat(),
@@ -160,7 +162,8 @@ def quarter(conn, *, area=None, year=None, q=None) -> dict:
         if st in items.OPEN or st == "parked":
             carry.append({**brief(r), "status": st, "rank": r["rank"] if in_progress else None,
                           "received": db.local_date(r["created_at"]).isoformat(),
-                          "age_days": ((end if not in_progress else today) - db.local_date(r["created_at"])).days})
+                          "age_days": cal.days_between(db.local_date(r["created_at"]),
+                                                       end if not in_progress else today, r["area"])})
     order = {"active": 0, "waiting": 1, "inbox": 2, "parked": 3}
     carry.sort(key=lambda c: (order[c["status"]], c["rank"] if c["rank"] is not None else 1e9, c["received"]))
 
@@ -175,9 +178,12 @@ def quarter(conn, *, area=None, year=None, q=None) -> dict:
         "by_area": [] if area else grouped("area"),
         "by_requester": grouped("requester")[:8],
         "by_size": grouped("size"),
+        "by_project": [{**g, "key": "No project" if g["key"] == "Not specified" else g["key"]}
+                       for g in grouped("project")] if any(r["project"] for r in rows) else [],
         "delivered": delivered_list,
         "longest": longest,
         "decisions": decisions,
+        "log": review.decision_log(conn, s_ts, e_ts, area),
         "carry_over": carry,
         "carry_counts": dict(Counter(c["status"] for c in carry)),
     }

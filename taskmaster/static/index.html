@@ -14,13 +14,16 @@
   <nav id="nav">
     <a href="#/" data-route="now">Now</a>
     <a href="#/review" data-route="review">Review</a>
-    <a href="#/report" data-route="report">Sync report</a>
-    <a href="#/quarter" data-route="quarter" title="Quarter at a Glance">Quarter</a>
+    <button type="button" id="reports-btn" class="navbtn" data-routes="report quarter" popovertarget="reports-menu" aria-haspopup="menu">Reports <span aria-hidden="true">▾</span></button>
     <a href="#/stats" data-route="stats">Stats</a>
     <a href="#/all" data-route="all">All</a>
     <a href="#/settings" data-route="settings" aria-label="Settings">⚙</a>
   </nav>
   <button id="new-btn" class="primary" title="New item (N)">+ New</button>
+  <div id="reports-menu" class="menu" popover role="menu">
+    <a href="#/report" data-route="report" role="menuitem">Sync report <span class="sub">status update for a team sync</span></a>
+    <a href="#/quarter" data-route="quarter" role="menuitem">Quarter at a Glance <span class="sub">one quarter vs the one before</span></a>
+  </div>
 </header>
 <div id="areas" class="areas" role="toolbar" aria-label="Filter by area"></div>
 <main id="view"></main>
@@ -29,7 +32,10 @@
   <form id="intake-form" method="dialog">
     <h2>New item</h2>
     <label>Title<input name="title" required autocomplete="off" placeholder="e.g. Update the monthly sales report"></label>
-    <label>Pertains to <span class="hint">optional: ticket, product or client; never synced</span><input name="pertains_to" autocomplete="off"></label>
+    <div class="row">
+      <label>Project <span class="hint">optional; groups and colors related items</span><input name="project" list="projects" autocomplete="off" maxlength="60"></label>
+      <label>Pertains to <span class="hint">optional: ticket, product or client; never synced</span><input name="pertains_to" autocomplete="off"></label>
+    </div>
     <div class="row">
       <label>Area<select name="area" required></select></label>
       <label>Size<select name="size"><option value="">–</option></select></label>
@@ -72,6 +78,7 @@
 </dialog>
 
 <datalist id="people"></datalist>
+<datalist id="projects"></datalist>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/static/app.js" type="module"></script>
 </body>
