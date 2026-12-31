@@ -214,7 +214,8 @@ function card(it, { drag = false, quick = true, proj = true } = {}) {
   if (it.stale) sub.push(`<span class="flag stale"${wd}>${it.status === "waiting" ? "follow-up due" : "no update"} ${it.idle_days}d</span>`);
   else if (["active", "waiting", "inbox"].includes(it.status)) sub.push(`<span${wd}>updated ${it.idle_days === 0 ? "today" : it.idle_days + "d ago"}</span>`);
   if (it.reopen_count) sub.push(`<span>reopened ×${it.reopen_count}</span>`);
-  const note = it.last_note ? `<div class="note">“${esc(it.last_note.detail.slice(0, 140))}${it.last_note.detail.length > 140 ? "…" : ""}”</div>` : "";
+  // Synced notes arrive without text unless the other copy shares journal entries.
+  const note = it.last_note?.detail ? `<div class="note">“${esc(it.last_note.detail.slice(0, 140))}${it.last_note.detail.length > 140 ? "…" : ""}”</div>` : "";
   const synced = it.origin !== S.instance;
   if (synced) sub.unshift(`<span class="synced" title="Synced from the ${esc(it.origin)} copy (read-only)">Synced: ${esc(it.origin)}</span>`);
   if (it.handover) sub.unshift(`<span class="synced" title="Moves to the ${esc(it.handover.split(":")[0])} copy at its next sync">For ${esc(it.handover.split(":")[0])} copy</span>`);

@@ -739,7 +739,7 @@ def decorate(conn, rows: list[dict]) -> list[dict]:
                 "ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
             r["waiting_days"] = cal.days_between(db.local_date(ev["at"]), today, r["area"]) if ev else 0
         note = conn.execute(
-            "SELECT detail, at FROM events WHERE item_id = ? AND type = 'note' "
+            "SELECT detail, at FROM events WHERE item_id = ? AND type = 'note' AND detail != '' "
             "ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
         r["last_note"] = dict(note) if note else None
         steps = conn.execute(

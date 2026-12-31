@@ -201,3 +201,11 @@ def test_now_page_carries_the_weekly_review(client):
     client.post("/api/review/done")
     bd = client.get("/api/board").json()
     assert bd["last_review_at"] and bd["delivered_since_review"] == []
+
+
+def test_card_note_skips_entries_without_text(env):
+    items, sync, work = env["items"], env["sync"], env["work"]
+    it = work(items.create, {"title": "x", "area": "Work", "note": "private detail"})
+    work(sync.push_once)  # journal text not shared: the note arrives empty
+    rows = _personal(env, "GET", "/api/items")
+    assert next(r for r in rows if r["id"] == it["id"])["last_note"] is None
