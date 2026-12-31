@@ -771,19 +771,47 @@ def listing(conn, *, status=None, area=None, q=None, project=None, limit=500) ->
     return decorate(conn, [dict(r) for r in conn.execute(sql, args)])
 
 
+def attention(r: dict, today: date) -> list[str]:
+    """Why an item needs a decision (what the weekly review is about); empty if it doesn't."""
+    why = []
+    if r["status"] == "parked" and r["park_until"] and r["park_until"] <= today.isoformat():
+        why.append("review_date")
+    if r["status"] == "inbox":
+        why.append("triage")
+    if r["status"] == "active" and r["stale"]:
+        why.append("no_update")
+    if r["status"] == "waiting" and r["stale"]:
+        why.append("follow_up")
+    if r["status"] in OPEN and r["due"] and r["due"] <= (today + timedelta(days=7)).isoformat():
+        why.append("due")
+    return why
+
+
 def board(conn, area=None) -> dict:
-    def pick(status):
-        return [r for r in listing(conn, status=status, area=area)]
+    """The Now page: everything open, plus what the weekly review needs (each item's
+    `attention`, deliveries since the last review)."""
     today = db.today()
+
+    def pick(status):
+        rows = listing(conn, status=status, area=area)
+        for r in rows:
+            r["attention"] = attention(r, today)
+        return rows
     soon = (today + timedelta(days=7)).isoformat()
-    parked_back = [r for r in pick("parked") if r["park_until"] and r["park_until"] <= today.isoformat()]
+    active, waiting, inbox, parked = pick("active"), pick("waiting"), pick("inbox"), pick("parked")
+    last = db.get_meta(conn, "last_review_at")
+    since = last or (today - timedelta(days=7)).isoformat() + "T00:00:00Z"
+    delivered = [r for r in listing(conn, status="delivered", area=area)
+                 if r["delivered_at"] and r["delivered_at"] >= since]
     return {
-        "active": pick("active"),
-        "waiting": pick("waiting"),
-        "inbox": sorted(pick("inbox"), key=lambda r: r["created_at"]),
-        "parked_back": parked_back,
-        "parked": sorted(pick("parked"), key=lambda r: r["park_until"] or "9999"),
-        "due_soon": [r for r in listing(conn, status=",".join(OPEN), area=area)
-                     if r["due"] and r["due"] <= soon],
+        "active": active,
+        "waiting": waiting,
+        "inbox": sorted(inbox, key=lambda r: r["created_at"]),
+        "parked_back": [r for r in parked if "review_date" in r["attention"]],
+        "parked": sorted(parked, key=lambda r: r["park_until"] or "9999"),
+        "due_soon": [r for r in active + waiting + inbox if r["due"] and r["due"] <= soon],
+        "needs_decision": sum(1 for r in active + waiting + inbox + parked if r["attention"]),
+        "last_review_at": last,
+        "delivered_since_review": delivered,
         "today": today.isoformat(),
     }

@@ -11,8 +11,8 @@ for what it does. Machine-specific notes, if any, are in `CLAUDE.local.md` (git-
 - `taskmaster/workdays.py`: working-day counting (`meta workdays`: areas, holiday preset "" or "us", extra dates). `Calendar.seconds()` / `days_between()` are used by stats, quarter and `items.decorate`; areas not listed count calendar time.
 - Projects: `items.project` (free text, ≤ 60 chars). Colors in `meta project_colors` (name → slot 0-7, assigned once by `items.projects()`, slots no area uses first). Synced only with titles (`share.titles`).
 - `taskmaster/stats.py`: turnaround = created → first delivered; on me = inbox + active time before first delivery; load = open items at intake.
-- `taskmaster/review.py`: weekly review and sync report (`meta` keys `last_review_at`, `last_report_at:<area>`); `decision_log()` (every milestone in a period, per item) is used by both reports.
-- `taskmaster/quarter.py`: Quarter at a Glance (`/api/quarter?year&q&area`), current vs previous quarter, all from items + events.
+- `taskmaster/review.py`: weekly review (on the Now page: `items.board` adds `attention` per item) and status report (`meta` keys `last_review_at`, `last_report_at:<area>`); `decision_log()` (every milestone in a period, per item) is used by both reports.
+- `taskmaster/quarter.py`: Quarterly review (`/api/quarter?year&q&area`), current vs previous quarter, all from items + events.
 - `taskmaster/export_md.py`: Markdown for both reports (`/api/report.md`, `/api/quarter.md`, served as attachments).
 - Notepad: `items.notepad` column, `PUT /api/items/{id}/notepad`. Local only: allowed on synced items, never sent (`notepad` events are not in `sync.EVENT_TYPES`, so `outgoing()` skips them). At most one `notepad` event per item per day.
 - `taskmaster/handover.py`: items and milestones entered on the receiving copy for a sending copy (see Design rules).

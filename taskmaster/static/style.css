@@ -308,7 +308,7 @@ h3.split { display: flex; justify-content: space-between; align-items: center; g
 .notepad textarea { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem; line-height: 1.45; resize: vertical; }
 h3 .small { font-size: .78rem; font-weight: normal; text-transform: none; letter-spacing: 0; }
 
-/* Quarter at a Glance */
+/* Quarterly review */
 .tile .cmp { color: var(--text-2); font-size: .78rem; margin-top: .25rem; }
 .report .tiles { margin: .8rem 0 1.2rem; }
 .report table { width: 100%; border-collapse: collapse; }
@@ -325,3 +325,14 @@ a.button:hover { background: var(--surface-2); }
 @media (pointer: coarse) {
   input, select, textarea, label > input, label > select, label > textarea { font-size: 16px; }
 }
+
+/* Now: "needs a decision" bar (the weekly review lives here). */
+.decide { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem; flex-wrap: wrap;
+  margin-bottom: 1rem; padding: .55rem .8rem; border-radius: var(--radius); background: var(--surface);
+  border: 1px solid var(--border); font-size: .92rem; }
+.decide.on { background: var(--warn-bg); border-color: transparent; color: var(--text); }
+.decide .btns { display: flex; gap: .4rem; flex-wrap: wrap; }
+.delivered-since summary { cursor: pointer; font-weight: 600; }
+.delivered-since[open] summary { margin-bottom: .5rem; }
+a.button.small { padding: .15rem .5rem; font-size: .85rem; }
+.grid2 > *, .board > * { min-width: 0; }  /* wide tables scroll inside their cell instead of widening the page */

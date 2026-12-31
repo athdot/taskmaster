@@ -184,3 +184,20 @@ def test_parked_items_are_on_the_board(client):
         history=[{"at": ago(1), "status": "parked", "reason": "later", "park_until": ago(-5)}])
     b = client.get("/api/board").json()
     assert [x["title"] for x in b["parked"]] == ["p"]
+
+
+def test_now_page_carries_the_weekly_review(client):
+    from taskmaster import db
+    a = new(client, title="untriaged")
+    b = new(client, title="due soon", status="active", due=ago(-3))
+    c = new(client, title="fine", status="active")
+    d = new(client, title="back", status="active", came_in=ago(3),
+            history=[{"at": ago(2), "status": "parked", "reason": "later", "park_until": ago(0)}])
+    e = new(client, title="done", status="active", came_in=ago(3), history=[{"at": ago(1), "status": "delivered"}])
+    bd = client.get("/api/board").json()
+    why = {i["title"]: i["attention"] for k in ("active", "waiting", "inbox", "parked") for i in bd[k]}
+    assert why == {"untriaged": ["triage"], "due soon": ["due"], "fine": [], "back": ["review_date"]}
+    assert bd["needs_decision"] == 3 and [i["title"] for i in bd["delivered_since_review"]] == ["done"]
+    client.post("/api/review/done")
+    bd = client.get("/api/board").json()
+    assert bd["last_review_at"] and bd["delivered_since_review"] == []

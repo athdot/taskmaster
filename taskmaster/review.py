@@ -1,4 +1,5 @@
-"""Weekly review (what needs a decision) and the sync report (what to show in a team sync)."""
+"""Weekly review (what needs a decision; shown on the Now page) and the status report (what
+to show in a team sync)."""
 
 import json
 from datetime import UTC, date, datetime, time, timedelta

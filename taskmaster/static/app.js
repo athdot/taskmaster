@@ -208,7 +208,7 @@ function card(it, { drag = false, quick = true, proj = true } = {}) {
     const txt = n < 0 ? `overdue ${-n}d` : n === 0 ? "due today" : `due ${dayStr(it.due)}`;
     sub.push(`<span class="${n <= 1 ? "flag due" : ""}">${txt}</span>`);
   }
-  if (it.status === "parked") sub.push(`<span>review ${dayStr(it.park_until)}</span>`);
+  if (it.status === "parked") sub.push(it.park_until && daysUntil(it.park_until) <= 0 ? `<span class="flag due">review date reached</span>` : `<span>review ${dayStr(it.park_until)}</span>`);
   if (it.steps?.total) sub.push(`<span>${it.steps.done}/${it.steps.total} steps</span>`);
   const wd = it.workdays ? ` title="Working days (weekends and holidays not counted)"` : "";
   if (it.stale) sub.push(`<span class="flag stale"${wd}>${it.status === "waiting" ? "follow-up due" : "no update"} ${it.idle_days}d</span>`);
@@ -301,7 +301,7 @@ function enableDrag(list, refresh) {
 }
 
 function askRankReason(id) {
-  const t = toast(`Priority changed. Reason: <input id="why" placeholder="optional; shown in the sync report"><button id="why-ok">Save</button><button id="why-x" aria-label="Dismiss">✕</button>`, { keep: true });
+  const t = toast(`Priority changed. Reason: <input id="why" placeholder="optional; shown in the status report"><button id="why-ok">Save</button><button id="why-x" aria-label="Dismiss">✕</button>`, { keep: true });
   const input = $("#why", t);
   const save = async () => {
     const reason = input.value.trim();
@@ -319,40 +319,50 @@ function askRankReason(id) {
 
 const q = () => (area ? `?area=${encodeURIComponent(area)}` : "");
 
-async function viewNow() {
+// Now: the working view. "Needs a decision" narrows it to what the weekly review is about
+// (each card says why), with deliveries since the last review and "Mark review done".
+async function viewNow(params = new URLSearchParams()) {
+  const focus = params.get("focus") === "1";
   const h0 = location.hash;
   const b = await api("GET", "/api/board" + q());
   if (gone(h0)) return;
-  const alerts = [];
-  if (b.parked_back.length) alerts.push(`<div class="alert">${plural(b.parked_back.length, "parked item")} reached their review date: ${b.parked_back.map((i) => `<a href="#/item/${i.id}">${esc(i.title)}</a>`).join(", ")}. Resume, park again, or drop.</div>`);
-  const stale = [...b.active, ...b.waiting].filter((i) => i.stale);
-  if (stale.length) alerts.push(`<div class="alert">${plural(stale.length, "item")} overdue for an update. <a href="#/review">Review</a></div>`);
-  const overdue = b.due_soon.filter((i) => daysUntil(i.due) < 0);
-  if (overdue.length) alerts.push(`<div class="alert">${plural(overdue.length, "item")} past due: ${overdue.map((i) => `<a href="#/item/${i.id}">${esc(i.title)}</a>`).join(", ")}</div>`);
-
+  const keep = (rows) => (focus ? rows.filter((i) => i.attention.length) : rows);
+  const active = keep(b.active), waiting = keep(b.waiting), inbox = keep(b.inbox), parked = keep(b.parked);
+  const last = b.last_review_at ? `Last review ${when(b.last_review_at)}.` : "No review done yet.";
+  const n = b.needs_decision;
+  const bar = focus
+    ? `<div class="decide on"><div><b>${n ? `${plural(n, "item")} need${n === 1 ? "s" : ""} a decision` : "Nothing needs a decision"}</b>
+        <span class="muted">· ${last} Resume, hand off, park, drop or add an update; each card says why it is here.</span></div>
+        <div class="btns"><button class="primary small" id="reviewed">Mark review done</button><a class="button small" href="#/">Show everything</a></div></div>
+      ${b.delivered_since_review.length ? `<details class="panel delivered-since"><summary>Delivered since the last review (${b.delivered_since_review.length})</summary>
+        ${byProject(b.delivered_since_review, (i) => card(i, { proj: false, quick: false }))}</details>` : ""}`
+    : `<div class="decide">${n ? `<div><b>${plural(n, "item")} need${n === 1 ? "s" : ""} a decision</b> <span class="muted">· ${last}</span></div>
+        <a class="button small" href="#/?focus=1">Review them</a>` : `<div class="muted">Nothing needs a decision. ${last}</div>`}</div>`;
+  const empty = (txt) => `<li class="empty">${focus ? "Nothing here needs a decision." : txt}</li>`;
   view.innerHTML = `
-    <div class="alerts">${alerts.join("")}</div>
+    ${bar}
     <div class="board">
       <section class="col">
-        <h2>Active <span class="muted">${b.active.length} · drag ⋮⋮ to set priority</span></h2>
-        <ul class="list" id="active-list">${b.active.map((i) => card(i, { drag: true })).join("") || `<li class="empty">No active items. Start one from the inbox.</li>`}</ul>
+        <h2>Active <span class="muted">${active.length}${focus ? "" : " · drag ⋮⋮ to set priority"}</span></h2>
+        <ul class="list" id="active-list">${active.map((i) => card(i, { drag: !focus })).join("") || empty("No active items. Start one from the inbox.")}</ul>
       </section>
       <section class="col">
-        <h2>Waiting on others <span class="muted">${b.waiting.length}</span></h2>
-        ${byProject(b.waiting, (i) => card(i, { proj: false }), `<li class="empty">No items waiting on others.</li>`)}
+        <h2>Waiting on others <span class="muted">${waiting.length}</span></h2>
+        ${byProject(waiting, (i) => card(i, { proj: false }), empty("No items waiting on others."))}
       </section>
       <section class="col">
-        <h2>Inbox <span class="muted">${b.inbox.length} to triage</span></h2>
-        ${byProject(b.inbox, (i) => card(i, { proj: false }), `<li class="empty">The inbox is empty. New requests appear here (press N to add one).</li>`)}
+        <h2>Inbox <span class="muted">${inbox.length} to triage</span></h2>
+        ${byProject(inbox, (i) => card(i, { proj: false }), empty("The inbox is empty. New requests appear here (press N to add one)."))}
       </section>
-      ${b.parked.length ? `<section class="col parked">
-        <h2>Parked <span class="muted">${b.parked.length} · set aside until their review date</span></h2>
-        ${byProject(b.parked, (i) => card(i, { proj: false }))}
+      ${parked.length ? `<section class="col parked">
+        <h2>Parked <span class="muted">${parked.length} · ${focus ? "review date reached" : "set aside until their review date"}</span></h2>
+        ${byProject(parked, (i) => card(i, { proj: false }))}
       </section>` : ""}
     </div>`;
-  const all = [...b.active, ...b.waiting, ...b.inbox, ...b.parked];
-  wireCards(view, all, viewNow);
-  enableDrag($("#active-list"), viewNow);
+  const reload = () => viewNow(params);
+  wireCards(view, [...b.active, ...b.waiting, ...b.inbox, ...b.parked, ...b.delivered_since_review], reload);
+  if (!focus) enableDrag($("#active-list"), reload);
+  if ($("#reviewed")) $("#reviewed").onclick = () => api("POST", "/api/review/done").then(() => { toast("Review marked as done"); location.hash = "#/"; }, fail);
 }
 
 // Notepad: one free-form text per item, saved as you type, local to this copy.
@@ -458,7 +468,7 @@ async function viewItem(id) {
     <div class="grid2">
       <div>
         <div class="panel">
-          <h3 class="split">Journal entry <span class="muted small">dated; shown in History and the sync report</span></h3>
+          <h3 class="split">Journal entry <span class="muted small">dated; shown in History and the status report</span></h3>
           <form id="note-form"><textarea name="text" rows="3" placeholder="Progress update, e.g. first draft sent, blocked on data access" required></textarea>
           <div class="actions"><button class="primary">Add entry</button></div></form>
         </div>
@@ -647,27 +657,6 @@ function eventText(e) {
   }
 }
 
-async function viewReview() {
-  const h0 = location.hash;
-  const r = await api("GET", "/api/review" + q());
-  if (gone(h0)) return;
-  const section = (title, hint, rows) => rows.length ? `<section class="panel"><h2>${title} <span class="muted">${rows.length}</span></h2><p class="muted">${hint}</p>${byProject(rows, (i) => card(i, { proj: false }))}</section>` : "";
-  view.innerHTML = `
-    <h1>Weekly review</h1>
-    <p class="muted">${r.last_review_at ? `Last review ${when(r.last_review_at)}.` : "First review."} A periodic check: only the items that need a decision (Now is the working view of everything open, in priority order).</p>
-    ${section("Parked items due for review", "Resume, park again with a new review date, or drop.", r.parked_back)}
-    ${section("Inbox", "Start, hand off, park or drop each item.", r.inbox)}
-    ${section("Overdue for an update", "Active items without a recent note. Add a note, change the priority, or park.", r.stale)}
-    ${section("Follow-up due", "Waiting longer than the set limit. Follow up, or resume the item.", r.follow_up)}
-    ${section("Due in the next 7 days", "", r.due_soon)}
-    ${section("Delivered since last review", "", r.delivered)}
-    ${section("Parked", "Set aside deliberately, each with a review date.", r.parked_later)}
-    ${[r.parked_back, r.inbox, r.stale, r.follow_up, r.due_soon].every((x) => !x.length) ? `<p class="panel">No items need a decision.</p>` : ""}
-    <p><button class="primary" id="reviewed">Mark review done</button></p>`;
-  wireCards(view, [...r.parked_back, ...r.inbox, ...r.stale, ...r.follow_up, ...r.due_soon, ...r.parked_later, ...r.delivered], viewReview);
-  $("#reviewed").onclick = () => api("POST", "/api/review/done").then(() => { toast("Review marked as done"); viewReview(); }, fail);
-}
-
 // Decision log: every milestone of the period, item by item, grouped by project.
 const LOG_LABEL = { received: "Received", started: "Started", resumed: "Resumed", delivered: "Delivered",
   reopened: "Reopened", dropped: "Dropped", back_to_inbox: "Moved back to the inbox" };
@@ -738,7 +727,7 @@ async function viewReport(params) {
   };
 }
 
-// Quarter at a Glance ------------------------------------------------------------------------
+// Quarterly review -----------------------------------------------------------------------------
 
 function quarterOptions(n = 8) {
   const t = new Date();
@@ -776,7 +765,7 @@ async function viewQuarter(params) {
       <a class="button" href="/api/quarter.md?${qs}" download>Download Markdown</a>
     </div>
     <article class="report panel">
-      <h1>${d.label} at a Glance: ${esc(qArea || "All areas")}</h1>
+      <h1>Quarterly review, ${d.label}: ${esc(qArea || "All areas")}</h1>
       <p class="muted">${dayStr(d.start)} to ${dayStr(last)}${d.in_progress ? " (quarter in progress, figures to date)" : ""} · compared with ${d.previous_label}</p>
       <div class="tiles">
         ${tile(s.received, "received", p.received)}
@@ -1107,13 +1096,13 @@ async function loadPeople() {
   $("#projects").innerHTML = (S.projects || []).map((p) => `<option value="${esc(p.name)}">`).join("");
 }
 
-// Reports menu (a popover): placed under its button; closed on choosing a report.
+// Stats menu (a popover: Stats, Status report, Quarterly review): placed under its button.
 function wireReportsMenu() {
   const btn = $("#reports-btn");
   const menu = $("#reports-menu");
-  if (!menu.showPopover) {  // browsers without popovers: the button goes to the sync report
+  if (!menu.showPopover) {  // browsers without popovers: the button goes to Stats
     btn.removeAttribute("popovertarget");
-    btn.onclick = () => { location.hash = "#/report"; };
+    btn.onclick = () => { location.hash = "#/stats"; };
     return;
   }
   menu.addEventListener("beforetoggle", (e) => {
@@ -1221,17 +1210,17 @@ async function route() {
   $$("#nav a, #reports-menu a").forEach((a) => a.classList.toggle("on", a.dataset.route === name));
   const rb = $("#reports-btn");
   rb.classList.toggle("on", rb.dataset.routes.split(" ").includes(name));
-  rb.firstChild.textContent = name === "report" ? "Sync report " : name === "quarter" ? "Quarter " : "Reports ";
+  rb.firstChild.textContent = name === "report" ? "Status report " : name === "quarter" ? "Quarterly review " : "Stats ";
   $("#areas").style.display = ["item", "settings", "report", "quarter"].includes(name) ? "none" : "";
   try {
     if (name === "item") await viewItem(path.split("/")[2]);
-    else if (name === "review") await viewReview();
+    else if (name === "review") location.replace("#/?focus=1");  // the old Review page
     else if (name === "report") await viewReport(params);
     else if (name === "quarter") await viewQuarter(params);
     else if (name === "stats") await viewStats(params);
     else if (name === "all") await viewAll(params);
     else if (name === "settings") await viewSettings();
-    else await viewNow();
+    else await viewNow(params);
   } catch (e) {
     view.innerHTML = `<p class="error">Could not load this page: ${esc(e.message)}</p>`;
   }

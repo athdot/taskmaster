@@ -13,16 +13,15 @@
   <a href="#/" class="brand">Taskmaster</a>
   <nav id="nav">
     <a href="#/" data-route="now">Now</a>
-    <a href="#/review" data-route="review">Review</a>
-    <button type="button" id="reports-btn" class="navbtn" data-routes="report quarter" popovertarget="reports-menu" aria-haspopup="menu">Reports <span aria-hidden="true">▾</span></button>
-    <a href="#/stats" data-route="stats">Stats</a>
+    <button type="button" id="reports-btn" class="navbtn" data-routes="stats report quarter" popovertarget="reports-menu" aria-haspopup="menu">Stats <span aria-hidden="true">▾</span></button>
     <a href="#/all" data-route="all">All</a>
     <a href="#/settings" data-route="settings" aria-label="Settings">⚙</a>
   </nav>
   <button id="new-btn" class="primary" title="New item (N)">+ New</button>
   <div id="reports-menu" class="menu" popover role="menu">
-    <a href="#/report" data-route="report" role="menuitem">Sync report <span class="sub">status update for a team sync</span></a>
-    <a href="#/quarter" data-route="quarter" role="menuitem">Quarter at a Glance <span class="sub">one quarter vs the one before</span></a>
+    <a href="#/stats" data-route="stats" role="menuitem">Stats <span class="sub">turnaround, workload, trends</span></a>
+    <a href="#/report" data-route="report" role="menuitem">Status report <span class="sub">update for a team sync</span></a>
+    <a href="#/quarter" data-route="quarter" role="menuitem">Quarterly review <span class="sub">one quarter vs the one before</span></a>
   </div>
 </header>
 <div id="areas" class="areas" role="toolbar" aria-label="Filter by area"></div>

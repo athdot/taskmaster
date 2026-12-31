@@ -1,4 +1,4 @@
-"""Notepad, Quarter at a Glance, and the Markdown downloads."""
+"""Notepad, quarterly review, and the Markdown downloads."""
 from datetime import timedelta
 
 from test_api import client, new  # noqa: F401  (fixture)
@@ -56,7 +56,7 @@ def test_markdown_downloads(client):
     assert "# Work: status update" in r.text and "1. Pipe | in title (requested by Dana)" in r.text
     assert "   - sent draft" in r.text
     m = client.get("/api/quarter.md")
-    assert m.status_code == 200 and "at a Glance: All areas" in m.text
+    assert m.status_code == 200 and "Quarterly review, Q" in m.text and ": All areas" in m.text
     assert "- Pipe | in title (Active" in m.text  # lists stay as written
     new(client, title="b", requester="Ops | Finance")
     assert "| Ops \\| Finance |" in client.get("/api/quarter.md").text  # escaped in table cells

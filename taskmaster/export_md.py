@@ -1,4 +1,4 @@
-"""Markdown versions of the sync report and Quarter at a Glance (for sharing, or for an LLM)."""
+"""Markdown versions of the status report and the quarterly review (for sharing, or for an LLM)."""
 
 from datetime import date
 
@@ -124,7 +124,7 @@ def quarter_md(qd: dict) -> str:
     end = date.fromisoformat(qd["end"])
     last = db.today() if qd["in_progress"] else date.fromordinal(end.toordinal() - 1)
     period = f"{_day(qd['start'])} to {_day(last.isoformat())}"
-    out = [f"# {qd['label']} at a Glance: {scope}", "",
+    out = [f"# Quarterly review, {qd['label']}: {scope}", "",
            f"Period: {period}" + (" (quarter in progress, figures to date)" if qd["in_progress"] else "")
            + f". Compared with {qd['previous_label']}.", "",
            "## Summary", "",

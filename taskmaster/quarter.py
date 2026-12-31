@@ -1,4 +1,4 @@
-"""Quarter at a Glance: one calendar quarter, compared with the one before.
+"""Quarterly review: one calendar quarter, compared with the one before.
 
 All figures come from the event log, like the rest of the stats: delivered = first delivered
 in the quarter, received = created in the quarter, decisions = events dated in the quarter.

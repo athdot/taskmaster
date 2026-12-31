@@ -9,7 +9,7 @@ Main features:
 - quick capture of requests from any source, including verbal ones
 - a clear owner for the next step of every item
 - deliberate deprioritization: parking needs a reason and a review date
-- a printable sync report for status meetings
+- a printable status report for team meetings
 
 ![The Now page: active items in priority order, items waiting on others, and the inbox](docs/screenshots/now.png)
 
@@ -21,10 +21,10 @@ Pertains to.
 
 ![An item page](docs/screenshots/item.png)
 
-Quarter at a Glance, compared with the previous quarter, printable or downloadable as
+The quarterly review, compared with the previous quarter, printable or downloadable as
 Markdown.
 
-![Quarter at a Glance](docs/screenshots/quarter.png)
+![Quarterly review](docs/screenshots/quarter.png)
 
 </details>
 
@@ -50,7 +50,7 @@ Each item is in exactly one state:
 - **Projects.** An optional project tag groups related items. Each project keeps one color
   (changeable in Settings), shown as a pill and a colored edge on its cards. Lists where
   priority doesn't apply are grouped by project: waiting, inbox and parked on the Now page,
-  the weekly review, the reports and the All page (with a project filter).
+  the reports and the All page (with a project filter).
 - **Optional due dates.** An item's position in the ranking sets its priority, and nudges
   keep it from going stale. A due date adds "due soon" and "overdue" flags.
 - **Past work.** In the `+ New` form, *Already happened? Log past work* takes the date the
@@ -70,9 +70,9 @@ Each item is in exactly one state:
   waiting time, "updated 3d ago", the nudges) leave out weekends and holidays: US federal
   holidays, none, and any extra days off. Other areas count calendar days.
 - **Ranking.** Drag the handle (⋮⋮) on the Now page. There is one order across all open
-  items. Each move can carry an optional reason, which appears in the sync report.
+  items. Each move can carry an optional reason, which appears in the status report.
 - **Journal entries** on any item: dated progress updates, shown in the history and the
-  sync report. An entry counts as an update.
+  status report. An entry counts as an update.
 - **Notepad** on every item: free-form working notes (meeting notes, open questions,
   changes to make), saved automatically. *Add selected lines as steps* turns selected lines
   into checklist steps. The notepad is searchable, local to its copy and never synced.
@@ -84,14 +84,16 @@ Each item is in exactly one state:
 
   These limits can be changed in Settings or per item.
 - **Now** is the working view: everything open, active items in priority order, plus the
-  parked items with their review dates.
-- **Weekly review** is a periodic check that lists only the items that need a decision:
+  parked items with their review dates. It also holds the **weekly review**: a bar shows how
+  many items need a decision, and *Review them* narrows the page to those, each card saying
+  why:
   - parked items whose review date has arrived
-  - the inbox
-  - stale items and follow-ups
+  - the inbox (not triaged yet)
+  - active items without a recent update, and waiting items due a follow-up
   - items due within 7 days
-  - items delivered since the last review
-- **Sync report** for status meetings, filtered to one area (Work by default). It covers:
+
+  That view also lists what was delivered since the last review, and *Mark review done*.
+- **Status report** for team meetings, filtered to one area (Work by default). It covers:
   - what was delivered
   - work in progress, in priority order
   - who each waiting item is with, and for how long
@@ -100,14 +102,14 @@ Each item is in exactly one state:
   - new requests
 
   It prints to PDF. *Mark as reported* starts the next report from that point.
-- **Quarter at a Glance**: one calendar quarter compared with the previous one:
+- **Quarterly review**: one calendar quarter compared with the previous one:
   - items received and delivered, median turnaround and active time, share of time waiting
   - month-by-month counts
   - breakdowns by area, requester, size and project
   - every delivered item, with its turnaround
   - the decision log for the quarter
   - what is still open or carried into the next quarter
-  Both are under *Reports* in the menu.
+  Both are in the *Stats* menu, next to the stats page.
 - **Print and Markdown**: both reports print to PDF and download as Markdown (for sharing,
   or as input to an LLM). The Markdown is also available directly:
   `/api/report.md?area=Work&since=2026-12-01` and `/api/quarter.md?year=2026&q=4&area=Work`.
@@ -339,7 +341,7 @@ single page of plain JavaScript with no build step.
 - **Done:**
   - intake, states and the event log
   - journal entries, notepad, steps, ranking and parking
-  - weekly review, sync report, Quarter at a Glance and stats
+  - weekly review, status report, quarterly review and stats
   - past work
   - one-way sync between copies, with optional title sharing and hand-overs
 - **Ideas:**
