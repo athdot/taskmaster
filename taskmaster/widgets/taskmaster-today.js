@@ -3,9 +3,9 @@
 // follow-ups, then the top of the ranking. Areas that count working days (Settings) are
 // left out on weekends, holidays and extra days off.
 //
-// Setup: paste this into a new Scriptable script, add a Scriptable widget (small, medium
-// or large) to the Home Screen, choose this script, and set Parameter to the Taskmaster
-// address, e.g. http://taskmaster.example:8000 (or edit DEFAULT_URL below).
+// Setup: open <Taskmaster address>/widget/today.js on the phone (the address is filled in
+// there), copy it into a new Scriptable script, add a Scriptable widget (small, medium or
+// large) to the Home Screen and choose this script. Parameter, if set, overrides the address.
 // Tap a row to open that item; tap elsewhere to open Taskmaster.
 
 const DEFAULT_URL = "http://127.0.0.1:8000";

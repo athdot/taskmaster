@@ -73,3 +73,10 @@ def test_parked_shows_on_its_review_date(client, on):
     assert "Parked" not in titles(client)
     on(date(2027, 3, 5))
     assert client.get("/api/today").json()["items"][-1]["why"] == "review_date"
+
+
+def test_widget_script_is_served_with_this_copys_address(client):
+    r = client.get("/widget/today.js")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
+    assert 'const DEFAULT_URL = "http://testserver";' in r.text and "127.0.0.1:8000" not in r.text
+    assert "/api/today" in r.text

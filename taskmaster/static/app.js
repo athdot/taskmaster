@@ -998,6 +998,12 @@ async function viewSettings() {
         <td><div class="swatches">${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<button type="button" class="swatch ${p.color === i ? "on" : ""}" style="--pc:var(--a${i})" data-slot="${i}" aria-label="Color ${i + 1}"></button>`).join("")}<button type="button" class="swatch none ${p.color == null ? "on" : ""}" data-slot="" aria-label="No color" title="No color">–</button></div></td></tr>`).join("")}
       </tbody></table></div></section>` : ""}
     <section class="panel" id="sync-panel"><h2>Sync</h2><p class="muted">Loading…</p></section>
+    <section class="panel"><h2>iPhone widget</h2>
+      <p class="hint">A Home Screen widget of the <a href="/api/today">Today list</a> (overdue, due today, follow-ups, top priorities; working-day areas only on working days), for the free Scriptable app.</p>
+      <ol class="hint"><li>On the phone, open <a href="/widget/today.js" target="_blank">the widget script</a> (this copy's address is already in it) and copy all of it.</li>
+        <li>In Scriptable, tap +, paste, and name the script.</li>
+        <li>Add a Scriptable widget to the Home Screen, then in Edit Widget choose the script.</li></ol>
+      <p class="hint">After a Taskmaster update that changes the widget, copy the script again.</p></section>
     <p class="muted">Instance: <b>${esc(S.instance)}</b>. <a href="/api/export" download="taskmaster-export.json">Export everything (JSON)</a></p>`;
   renderSyncPanel();
   $$("#proj-panel [data-slot]").forEach((b) => b.onclick = async () => {

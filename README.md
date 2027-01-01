@@ -341,13 +341,14 @@ follow-ups due, the top of the ranking, parked items whose review date has arriv
 inbox (`?limit=`, default 12). Areas that count working days (Settings) are left out on
 weekends, holidays and extra days off.
 
-`scripts/scriptable/taskmaster-today.js` shows it as a Home Screen widget with
-[Scriptable](https://scriptable.app) (free, iOS):
+Taskmaster serves a Home Screen widget for [Scriptable](https://scriptable.app) (free, iOS)
+at `/widget/today.js`, with its own address already filled in (source:
+`taskmaster/widgets/taskmaster-today.js`). Settings → *iPhone widget* links to it.
 
-1. In Scriptable, create a script and paste the file in.
-2. Add a Scriptable widget (small, medium or large) to the Home Screen, tap it while
-   editing, choose the script, and set **Parameter** to the Taskmaster address, e.g.
-   `http://taskmaster.example:8000`.
+1. On the phone, open `<Taskmaster address>/widget/today.js` and copy all of it.
+2. In Scriptable, create a script and paste it in.
+3. Add a Scriptable widget (small, medium or large) to the Home Screen and, in *Edit
+   Widget*, choose the script. *Parameter*, if set, overrides the address.
 
 The phone must be able to reach that address (same network or VPN). The widget refreshes
 about every 30 minutes; when Taskmaster can't be reached it keeps the last list and says

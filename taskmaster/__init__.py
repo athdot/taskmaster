@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 # Keep in step with pyproject.toml (tests check it). Bump on every release-worthy change.
-__version__ = "0.5.2"
+__version__ = "0.5.3"
 
 
 def load_env_file(path: str | None = None) -> list[str]:

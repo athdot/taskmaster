@@ -1,6 +1,7 @@
 """HTTP API and the single-page UI."""
 
 import asyncio
+import json
 import os
 import sqlite3
 from contextlib import asynccontextmanager
@@ -13,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, assist, db, export_md, handover, items, quarter, review, stats, sync, workdays
 
 STATIC = Path(__file__).parent / "static"
+WIDGETS = Path(__file__).parent / "widgets"
 
 
 @asynccontextmanager
@@ -157,6 +159,17 @@ def board(area: str | None = None, conn: sqlite3.Connection = Conn):
 def today(limit: int = Query(12, ge=1, le=40), conn: sqlite3.Connection = Conn):
     """What matters most today (for widgets): see items.today_list."""
     return items.today_list(conn, limit)
+
+
+@app.get("/widget/today.js")
+def widget_today(request: Request):
+    """The Scriptable Home Screen widget, with this copy's address filled in. Served from the
+    app so the copy pasted on a phone always matches this version."""
+    code = (WIDGETS / "taskmaster-today.js").read_text(encoding="utf-8")
+    base = str(request.base_url).rstrip("/")
+    code = code.replace('const DEFAULT_URL = "http://127.0.0.1:8000";',
+                        f"const DEFAULT_URL = {json.dumps(base)};", 1)
+    return PlainTextResponse(code, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/items")
