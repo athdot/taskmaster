@@ -842,6 +842,48 @@ def attention(r: dict, today: date) -> list[str]:
     return why
 
 
+TODAY_ORDER = ("overdue", "due_today", "follow_up", "top", "review_date", "triage")
+
+
+def today_list(conn, limit: int = 12) -> dict:
+    """What matters most today, for widgets and other glanceable views: overdue and due
+    today, follow-ups due, then the top of the ranking, review dates reached and the inbox.
+    Areas that count working days are left out on their days off (weekends, holidays)."""
+    day = db.today()
+    cal = Calendar.load(conn)
+    rows = listing(conn, status="active,waiting,inbox,parked")
+    off = [] if cal.is_workday(day) else sorted(cal.areas)
+    iso = day.isoformat()
+    picked = []
+    for r in rows:
+        if r["area"] in off:
+            continue
+        st = r["status"]
+        if st != "parked" and r["due"] and r["due"] < iso:
+            why = "overdue"
+        elif st != "parked" and r["due"] == iso:
+            why = "due_today"
+        elif st == "waiting" and r["stale"]:
+            why = "follow_up"
+        elif st == "active":
+            why = "top"
+        elif st == "parked" and r["park_until"] and r["park_until"] <= iso:
+            why = "review_date"
+        elif st == "inbox":
+            why = "triage"
+        else:
+            continue
+        picked.append((TODAY_ORDER.index(why), r["position"] or 10**6, r["created_at"], why, r))
+    picked.sort(key=lambda t: t[:3])
+    out = [{
+        "id": r["id"], "ref": r["ref"], "title": r["title"], "area": r["area"],
+        "project": r["project"], "status": r["status"], "why": why, "due": r["due"],
+        "waiting_on": r["waiting_on"] if why == "follow_up" else "",
+        "position": r["position"], "path": f"#/item/{r['id']}",
+    } for *_, why, r in picked[:limit]]
+    return {"date": iso, "off_areas": off, "total": len(picked), "items": out}
+
+
 def board(conn, area=None) -> dict:
     """The Now page: everything open, plus what the weekly review needs (each item's
     `attention`, deliveries since the last review)."""

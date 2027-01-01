@@ -334,6 +334,25 @@ What the assistant reads (email, chats) is between the assistant and those servi
 Taskmaster only receives the changes it proposes. Check that the assistant is approved for
 that data.
 
+## Today widget (iPhone)
+
+`GET /api/today` lists what matters most today, in this order: overdue, due today,
+follow-ups due, the top of the ranking, parked items whose review date has arrived, then the
+inbox (`?limit=`, default 12). Areas that count working days (Settings) are left out on
+weekends, holidays and extra days off.
+
+`scripts/scriptable/taskmaster-today.js` shows it as a Home Screen widget with
+[Scriptable](https://scriptable.app) (free, iOS):
+
+1. In Scriptable, create a script and paste the file in.
+2. Add a Scriptable widget (small, medium or large) to the Home Screen, tap it while
+   editing, choose the script, and set **Parameter** to the Taskmaster address, e.g.
+   `http://taskmaster.example:8000`.
+
+The phone must be able to reach that address (same network or VPN). The widget refreshes
+about every 30 minutes; when Taskmaster can't be reached it keeps the last list and says
+"offline". Tapping a row opens that item. Titles appear on the Home Screen.
+
 ## Data privacy & security
 
 Taskmaster is built to keep data on the machine it runs on.

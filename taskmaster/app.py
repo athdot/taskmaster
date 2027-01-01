@@ -153,6 +153,12 @@ def board(area: str | None = None, conn: sqlite3.Connection = Conn):
     return items.board(conn, area)
 
 
+@app.get("/api/today")
+def today(limit: int = Query(12, ge=1, le=40), conn: sqlite3.Connection = Conn):
+    """What matters most today (for widgets): see items.today_list."""
+    return items.today_list(conn, limit)
+
+
 @app.get("/api/items")
 def list_items(status: str | None = None, area: str | None = None, q: str | None = None,
                project: str | None = None, conn: sqlite3.Connection = Conn):
