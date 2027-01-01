@@ -76,8 +76,8 @@ def _log_md(log: list[dict], heading: str) -> list[str]:
 
 
 def _t(it) -> str:
-    """An item's title, with its project in brackets."""
-    return _clean(it["title"]) + (f" [{_clean(it['project'])}]" if it.get("project") else "")
+    """An item's key and title, with its project in brackets."""
+    return (f"{it['ref']} " if it.get("ref") else "") + _clean(it["title"]) + (f" [{_clean(it['project'])}]" if it.get("project") else "")
 
 
 def report_md(r: dict) -> str:

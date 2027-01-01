@@ -45,6 +45,12 @@ Each item is in exactly one state:
 
 ### Features
 
+- **Item keys.** Every item gets a short key such as `TM-12`, shown on its card and page.
+  Search for a key, open `#/item/TM-12`, or give it to an assistant. The prefix is set in
+  Settings; give each copy its own (items synced from another copy keep that copy's key).
+- **AI assistant (MCP).** An MCP server lets Claude Desktop, or another MCP client, read
+  Taskmaster and propose new items, milestones, journal entries and steps, for example from
+  email, chats and meeting transcripts. See [AI assistant (MCP)](#ai-assistant-mcp).
 - **Intake** (`+ New` or the `N` key): title, project, Pertains to (ticket, product or
   client), area, requester, source (verbal, email, chat, …), size, due date, notes and steps.
 - **Projects.** An optional project tag groups related items. Each project keeps one color
@@ -278,6 +284,52 @@ How sync runs:
 A proxy in front of the receiver should forward only `/api/sync/` (and `/api/health` for
 health checks). The rest of the API is unauthenticated.
 
+## AI assistant (MCP)
+
+`scripts/mcp_server.py` is a small [MCP](https://modelcontextprotocol.io) server (Python 3.8+,
+standard library only) for Claude Desktop or any MCP client. It runs on the same machine as
+Taskmaster and talks to it at `http://127.0.0.1:<TASKMASTER_PORT>` (or `TASKMASTER_URL`).
+
+**Setup** (Taskmaster running, e.g. with `scripts/autostart.py`):
+
+```bash
+python3 scripts/mcp_server.py install   # adds "taskmaster" to Claude Desktop's config (backup kept)
+python3 scripts/mcp_server.py check     # confirms it can reach Taskmaster
+```
+
+Then quit Claude Desktop completely and reopen it. `python3 scripts/mcp_server.py config`
+prints the entry instead, for adding it by hand or to another client.
+
+**Tools**
+
+| Tool | What it does |
+| --- | --- |
+| `taskmaster_context` | Areas, projects, people, today's date, and every open item |
+| `find_items` | Search open and closed items by words or key |
+| `get_item` | One item with its dated history |
+| `preview_changes` | Dry run of a batch of changes: keys, possible duplicates, errors. Saves nothing |
+| `apply_changes` | Applies the changes the owner confirmed |
+
+A change is one of: `create` (with the date received and past milestones), `milestone` (on an
+existing item: active, waiting, delivered, parked, dropped, or a journal `note`), `update`
+(fields), or `step`. There is also a `catch_up` prompt ("go through my messages since…").
+
+**How it stays sensible**
+
+- The server tells the assistant to match each finding to an existing item before creating
+  one, to use the date things happened, and to put sensitive specifics in Pertains to.
+- Changes are previewed and shown to the owner before anything is saved.
+- Each change carries a `source_ref` (the email, message or meeting it came from). A ref that
+  was applied before is skipped, so importing the same week twice adds nothing.
+- Imported entries are marked "imported" in History and can be corrected or removed like any
+  other. There are no delete tools.
+- On a receiving copy, the same rules as the UI apply: new items follow area owners, and
+  milestones on synced items are queued for their copy.
+
+What the assistant reads (email, chats) is between the assistant and those services;
+Taskmaster only receives the changes it proposes. Check that the assistant is approved for
+that data.
+
 ## Data privacy & security
 
 Taskmaster is built to keep data on the machine it runs on.
@@ -344,10 +396,10 @@ single page of plain JavaScript with no build step.
   - weekly review, status report, quarterly review and stats
   - past work
   - one-way sync between copies, with optional title sharing and hand-overs
+  - item keys and an MCP server for AI assistants
 - **Ideas:**
   - push notifications (e.g. ntfy) for new items and nudges
   - calendar import for due dates
-  - automatic intake from email or chat
 
 ## License
 

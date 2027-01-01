@@ -193,7 +193,8 @@ def adopt(conn, item_id: str, origin: str) -> bool:
     # The sender's events replace ours; the never-synced fields now live only in that copy.
     conn.execute("DELETE FROM events WHERE item_id = ? AND remote_id IS NULL", (item_id,))
     conn.execute("DELETE FROM checklist WHERE item_id = ?", (item_id,))
-    conn.execute("UPDATE items SET origin = ?, handover = '', handover_error = '', pertains_to = '', "
+    # Its key becomes the other copy's (sent with this push); its number here is retired.
+    conn.execute("UPDATE items SET origin = ?, handover = '', handover_error = '', pertains_to = '', seq = NULL, ref = '', "
                  "description = '', requester = '', waiting_on = '', park_reason = '', notepad = '' "
                  "WHERE id = ?", (origin, item_id))
     return True
@@ -221,7 +222,8 @@ def apply_item(conn, it: dict) -> None:
     created_at = created["at"]
     db.parse_ts(created_at)
     ts = db.now()
-    row = {"id": it["id"], "description": "", "pertains_to": "", "requester": "", "source": "",
+    seq, ref = db.next_ref(conn)
+    row = {"id": it["id"], "seq": seq, "ref": ref, "description": "", "pertains_to": "", "requester": "", "source": "",
            "size": "", "due": None, "nudge_days": None, **fields,
            "notepad": str(it.get("notepad") or "")[:items.NOTEPAD_MAX],
            "status": created["to_status"], "rank": None,

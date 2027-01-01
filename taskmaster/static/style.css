@@ -118,6 +118,11 @@ label.check input { width: auto; margin: 0; }
 .menu a:hover, .menu a.on { background: var(--surface-2); text-decoration: none; }
 .menu a .sub { display: block; font-size: .8rem; color: var(--text-2); }
 
+/* Item keys (TM-12) */
+.key { font: 600 .72rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text-2);
+  margin-right: .4rem; letter-spacing: .02em; white-space: nowrap; }
+.key.big { font-size: .85rem; align-self: center; padding: .15rem .4rem; border: 1px solid var(--border, #ccc); border-radius: 4px; }
+
 /* Projects: a colored pill on cards, a colored edge on the card, and group headings. */
 .proj { display: inline-flex; align-items: center; gap: .3rem; padding: 0 .45rem; border-radius: 999px;
   font-size: .78rem; line-height: 1.45; color: var(--text);

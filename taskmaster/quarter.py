@@ -134,7 +134,7 @@ def quarter(conn, *, area=None, year=None, q=None) -> dict:
 
     def brief(r):
         return {"id": r["id"], "title": r["title"], "area": r["area"], "requester": r["requester"],
-                "size": r["size"], "origin": r["origin"], "project": r["project"]}
+                "size": r["size"], "origin": r["origin"], "project": r["project"], "ref": r["ref"]}
 
     delivered_list = [
         {**brief(r), "delivered": db.local_date(r["first_delivered_at"]).isoformat(),

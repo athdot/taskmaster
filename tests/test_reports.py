@@ -53,11 +53,11 @@ def test_markdown_downloads(client):
     r = client.get("/api/report.md?area=Work")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
     assert 'filename="status-update-work-' in r.headers["content-disposition"]
-    assert "# Work: status update" in r.text and "1. Pipe | in title (requested by Dana)" in r.text
+    assert "# Work: status update" in r.text and "1. TM-1 Pipe | in title (requested by Dana)" in r.text
     assert "   - sent draft" in r.text
     m = client.get("/api/quarter.md")
     assert m.status_code == 200 and "Quarterly review, Q" in m.text and ": All areas" in m.text
-    assert "- Pipe | in title (Active" in m.text  # lists stay as written
+    assert "- TM-1 Pipe | in title (Active" in m.text  # lists stay as written
     new(client, title="b", requester="Ops | Finance")
     assert "| Ops \\| Finance |" in client.get("/api/quarter.md").text  # escaped in table cells
     assert 'filename="quarter-' in m.headers["content-disposition"]

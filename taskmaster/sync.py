@@ -75,7 +75,7 @@ def placeholder(area: str, item_id: str) -> str:
 # The only item fields that ever leave the work copy (plus "title" and event "detail" when shared).
 BARE_ITEM = ("id", "area", "status", "size", "due", "park_until", "reopen_count",
              "load_at_intake", "load_at_intake_area", "created_at", "updated_at",
-             "first_delivered_at", "delivered_at", "closed_at")
+             "first_delivered_at", "delivered_at", "closed_at", "ref")
 BARE_EVENT = ("id", "item_id", "at", "type", "from_status", "to_status")
 # Event types that are synced. Local-only ones (e.g. "notepad") are never sent.
 EVENT_TYPES = {"created", "status", "reopened", "note", "edit", "rank", "step"}
@@ -162,7 +162,8 @@ def _bad(msg):
 # Fields an older or newer sender may leave out, and what they mean when missing.
 ITEM_DEFAULTS = {"size": "", "due": None, "park_until": None, "reopen_count": 0,
                  "load_at_intake": 0, "load_at_intake_area": 0, "first_delivered_at": None,
-                 "delivered_at": None, "closed_at": None}
+                 "delivered_at": None, "closed_at": None, "ref": ""}
+REF = re.compile(r"[A-Z][A-Z0-9]{0,5}-\d{1,9}")
 
 
 def _check_item(it: dict) -> dict:
@@ -183,6 +184,8 @@ def _check_item(it: dict) -> dict:
     if out["size"] not in ("", None, *items.SIZES):
         _bad("invalid size")
     out["size"] = out["size"] or ""
+    # The sender's item key (0.5.0); anything else is dropped rather than refused.
+    out["ref"] = out["ref"] if isinstance(out["ref"], str) and REF.fullmatch(out["ref"]) else ""
     for k in ("created_at", "updated_at"):
         if not isinstance(out[k], str) or not TS.fullmatch(out[k]):
             _bad(f"invalid {k}")

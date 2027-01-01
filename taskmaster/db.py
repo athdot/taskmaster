@@ -20,6 +20,8 @@ TZ = ZoneInfo(os.environ["TZ"]) if os.environ.get("TZ") else datetime.now().asti
 DEFAULT_AREAS = ["Work", "Study", "Projects", "Home", "Personal"]  # editable in Settings
 # Day counts in these areas skip weekends and holidays (Settings). holidays: "" or "us".
 DEFAULT_WORKDAYS = {"areas": [], "holidays": "", "extra": []}
+DEFAULT_REF_PREFIX = "TM"  # item keys: TM-1, TM-2, ... (Settings can change the prefix)
+REF_PREFIX_RE = re.compile(r"[A-Z][A-Z0-9]{0,5}")
 DEFAULT_NUDGE = {"inbox": 2, "active": 7, "active_top": 3, "waiting": 5}
 
 SCHEMA = """
@@ -122,7 +124,46 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 def init(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     _migrate(conn)
+    assign_refs(conn)
     conn.commit()
+
+
+# Item keys -----------------------------------------------------------------------------------
+# Each copy numbers its own items once (seq, never reused) and shows them as "<prefix>-<seq>".
+# Items synced from another copy keep that copy's key (ref, sent with the bare item).
+
+def ref_prefix(conn) -> str:
+    return get_meta(conn, "ref_prefix", DEFAULT_REF_PREFIX)
+
+
+def next_ref(conn) -> tuple[int, str]:
+    row = conn.execute("SELECT MAX(seq) AS n FROM items").fetchone()
+    n = max(row["n"] or 0, get_meta(conn, "ref_last", 0)) + 1
+    set_meta(conn, "ref_last", n)
+    return n, f"{ref_prefix(conn)}-{n}"
+
+
+def assign_refs(conn) -> None:
+    """Give a key to this copy's items that have none (items from before 0.5.0), oldest first."""
+    rows = conn.execute("SELECT id FROM items WHERE seq IS NULL AND origin = ? "
+                        "ORDER BY created_at, rowid", (INSTANCE,)).fetchall()
+    for r in rows:
+        n, ref = next_ref(conn)
+        conn.execute("UPDATE items SET seq = ?, ref = ? WHERE id = ?", (n, ref, r["id"]))
+    if rows:
+        set_meta(conn, "sync_resend", True)  # a sending copy re-sends its items, now with keys
+
+
+def set_ref_prefix(conn, prefix: str) -> None:
+    prefix = (prefix or "").strip().upper()
+    if not REF_PREFIX_RE.fullmatch(prefix):
+        raise ValueError("The key prefix must be 1-6 letters or digits, starting with a letter.")
+    if prefix == ref_prefix(conn):
+        return
+    set_meta(conn, "ref_prefix", prefix)
+    conn.execute("UPDATE items SET ref = ? || '-' || seq WHERE seq IS NOT NULL AND origin = ?",
+                 (prefix, INSTANCE))
+    set_meta(conn, "sync_resend", True)  # the receiving copy gets the new keys
 
 
 def _columns(conn, table) -> set[str]:
@@ -164,6 +205,21 @@ def _migrate(conn) -> None:
     if "project" not in _columns(conn, "items"):
         conn.execute("ALTER TABLE items ADD COLUMN project TEXT NOT NULL DEFAULT ''")
     conn.execute("CREATE INDEX IF NOT EXISTS items_project ON items(project)")
+    # 0.5.0: short item keys (TM-12), and where assistant-imported changes came from (so the
+    # same email or message is never imported twice). Local to this copy, never synced.
+    cols = _columns(conn, "items")
+    if "seq" not in cols:
+        conn.execute("ALTER TABLE items ADD COLUMN seq INTEGER")
+    if "ref" not in cols:
+        conn.execute("ALTER TABLE items ADD COLUMN ref TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS items_seq ON items(seq)")
+    conn.execute("CREATE INDEX IF NOT EXISTS items_ref ON items(ref)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS source_refs (
+        ref TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        at TEXT NOT NULL
+    )""")
     conn.execute("""CREATE TABLE IF NOT EXISTS sync_deleted_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         event_id INTEGER NOT NULL,
@@ -201,6 +257,7 @@ def settings(conn: sqlite3.Connection) -> dict:
         "hide_synced": get_meta(conn, "hide_synced", False),
         "workdays": {**DEFAULT_WORKDAYS, **get_meta(conn, "workdays", {})},
         "project_colors": get_meta(conn, "project_colors", {}),
+        "ref_prefix": ref_prefix(conn),
     }
 
 

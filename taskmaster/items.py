@@ -1,7 +1,9 @@
 """Items and their life cycle. All writes go through here so each one leaves an event."""
 
 import json
+import re
 import sqlite3
+from contextvars import ContextVar
 from datetime import UTC, date, datetime, time, timedelta
 
 from . import db
@@ -23,7 +25,12 @@ class Invalid(ValueError):
     pass
 
 
+# Extra event metadata for every event written in a block (assist.py: {"via": "assistant"}).
+EVENT_TAGS: ContextVar[dict] = ContextVar("event_tags", default={})
+
+
 def _event(conn, item_id, type_, *, from_status=None, to_status=None, detail="", meta=None, at=None):
+    meta = {**(meta or {}), **EVENT_TAGS.get()}
     conn.execute(
         "INSERT INTO events(item_id, at, type, from_status, to_status, detail, meta) "
         "VALUES(?, ?, ?, ?, ?, ?, ?)",
@@ -111,8 +118,11 @@ def create(conn: sqlite3.Connection, data: dict) -> dict:
         raise Invalid("A new item must start in the inbox or as active.")
     ts = db.now()
     came_in = _past_ts(data["came_in"], "came in") if data.get("came_in") else ts
+    seq, ref = db.next_ref(conn)
     item = {
         "id": db.new_id(),
+        "seq": seq,
+        "ref": ref,
         "description": "",
         "pertains_to": "",
         "project": "",
@@ -164,6 +174,24 @@ def _row(conn, item_id) -> sqlite3.Row:
     if not row:
         raise KeyError(item_id)
     return row
+
+
+def resolve(conn, key) -> str:
+    """The item id for a key ("TM-12", "12"), or an item id. Keys of this copy's items win over
+    equal keys of items synced from another copy. Raises KeyError."""
+    key = str(key or "").strip()
+    if re.fullmatch(r"[0-9a-f]{32}", key):
+        _row(conn, key)
+        return key
+    if key.isdigit():
+        key = f"{db.ref_prefix(conn)}-{int(key)}"
+    rows = conn.execute("SELECT id, origin FROM items WHERE ref = ? COLLATE NOCASE "
+                        "ORDER BY origin = ? DESC", (key, db.INSTANCE)).fetchall()
+    if not rows:
+        raise KeyError(key)
+    if len(rows) > 1 and rows[0]["origin"] != db.INSTANCE:
+        raise Invalid(f"{key} is used by more than one other copy; give the item id instead.")
+    return rows[0]["id"]
 
 
 def _own(conn, item_id) -> sqlite3.Row:
@@ -764,8 +792,8 @@ def listing(conn, *, status=None, area=None, q=None, project=None, limit=500) ->
         args.append(project)
     if q:
         sql += (" AND (title LIKE ? OR description LIKE ? OR requester LIKE ? OR waiting_on LIKE ?"
-                " OR notepad LIKE ? OR pertains_to LIKE ? OR project LIKE ?)")
-        args += [f"%{q}%"] * 7
+                " OR notepad LIKE ? OR pertains_to LIKE ? OR project LIKE ? OR ref = ? COLLATE NOCASE)")
+        args += [f"%{q}%"] * 7 + [q.strip()]
     sql += " ORDER BY CASE WHEN rank IS NULL THEN 1 ELSE 0 END, rank, updated_at DESC LIMIT ?"
     args.append(limit)
     return decorate(conn, [dict(r) for r in conn.execute(sql, args)])

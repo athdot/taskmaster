@@ -230,7 +230,7 @@ function card(it, { drag = false, quick = true, proj = true } = {}) {
   return `<li class="card${it.project ? " has-proj" : ""}" data-id="${it.id}"${it.project ? ` style="--pc:${projColor(it.project)}"` : ""}>
     ${drag ? `<span class="handle" title="Drag to re-rank" aria-label="Drag to re-rank">⋮⋮</span>` : ""}
     ${it.position && drag ? `<span class="pos">${it.position}</span>` : ""}
-    <div class="body"><a class="title" href="#/item/${it.id}">${esc(it.title)}</a>
+    <div class="body"><a class="title" href="#/item/${it.id}">${it.ref ? `<span class="key">${esc(it.ref)}</span>` : ""}${esc(it.title)}</a>
       <div class="sub">${sub.join("")}</div>${note}</div>
     ${q ? `<div class="quick">${q}</div>` : ""}
   </li>`;
@@ -424,13 +424,13 @@ async function viewItem(id) {
   const m = it.metrics;
   const editable = it.origin === S.instance && !(it.handover || "").endsWith(":collected");
   const canEdit = (e) => editable && ["status", "reopened", "note"].includes(e.type);
-  const ev = it.events.map((e) => `<li><div class="when">${e.meta?.backdated ? dayStr(localDay(e.at)) : when(e.at)}</div><div class="what">${eventText(e)}${e.meta?.edited ? ` <span class="muted">· corrected</span>` : e.meta?.backdated ? ` <span class="muted">· logged later</span>` : ""}${canEdit(e) ? `<button class="link small edit-ev no-print" data-eid="${e.id}" title="Correct or remove this entry">Edit</button>` : ""}</div></li>`).join("");
+  const ev = it.events.map((e) => `<li><div class="when">${e.meta?.backdated ? dayStr(localDay(e.at)) : when(e.at)}</div><div class="what">${eventText(e)}${e.meta?.edited ? ` <span class="muted">· corrected</span>` : e.meta?.backdated ? ` <span class="muted">· logged later</span>` : ""}${e.meta?.via === "assistant" ? ` <span class="muted" title="Added by an AI assistant through the Taskmaster MCP server">· imported</span>` : ""}${canEdit(e) ? `<button class="link small edit-ev no-print" data-eid="${e.id}" title="Correct or remove this entry">Edit</button>` : ""}</div></li>`).join("");
   const opt = (list, v) => list.map((x) => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("");
   if (it.origin !== S.instance) {
     // Synced from another copy: bare and read-only here.
     view.innerHTML = `
       <p class="no-print"><a href="javascript:history.back()">← Back</a></p>
-      <div class="item-head"><h1>${esc(it.title)}</h1>
+      <div class="item-head">${it.ref ? `<span class="key big">${esc(it.ref)}</span>` : ""}<h1>${esc(it.title)}</h1>
         <span class="status-pill s-${it.status}">${STATUS_LABEL[it.status]}${it.position ? " · #" + it.position : ""}</span>${projTag(it.project)}</div>
       <div class="alert" style="margin-bottom:1rem">Synced from the <b>${esc(it.origin)}</b> copy: the outline (area, status, size, dates), plus the title and journal text if that copy shares them. Pertains to, description, requester, names, steps and the notepad stay in that copy. Its priority can be set here.</div>
       <div class="grid2">
@@ -459,6 +459,7 @@ async function viewItem(id) {
   view.innerHTML = `
     <p class="no-print"><a href="javascript:history.back()">← Back</a></p>
     <div class="item-head">
+      ${it.ref ? `<span class="key big" title="Item key: search for it, or give it to an assistant">${esc(it.ref)}</span>` : ""}
       <h1 id="title" contenteditable="plaintext-only" spellcheck="true" title="Click to edit">${esc(it.title)}</h1>
       <span class="status-pill s-${it.status}">${STATUS_LABEL[it.status]}${it.status === "waiting" ? " on " + esc(it.waiting_on) : ""}${it.position ? " · #" + it.position : ""}</span>
       ${projTag(it.project)}
@@ -914,7 +915,7 @@ async function viewAll(params) {
   const h0 = location.hash;
   const rows = await api("GET", "/api/items?" + qs);
   if (gone(h0)) return;
-  const row = (r) => `<tr><td><a href="#/item/${r.id}">${esc(r.title)}</a>${grouped ? "" : " " + projTag(r.project)}</td><td><span class="status-pill s-${r.status}">${STATUS_LABEL[r.status]}</span></td><td>${areaTag(r.area)}</td><td>${esc(r.requester)}</td><td>${r.due ? dayStr(r.due) : ""}</td><td>${when(r.touched_at)}</td></tr>`;
+  const row = (r) => `<tr><td><a href="#/item/${r.id}">${r.ref ? `<span class="key">${esc(r.ref)}</span>` : ""}${esc(r.title)}</a>${grouped ? "" : " " + projTag(r.project)}</td><td><span class="status-pill s-${r.status}">${STATUS_LABEL[r.status]}</span></td><td>${areaTag(r.area)}</td><td>${esc(r.requester)}</td><td>${r.due ? dayStr(r.due) : ""}</td><td>${when(r.touched_at)}</td></tr>`;
   let body = rows.map(row).join("");
   if (grouped && rows.some((r) => r.project)) {
     const groups = new Map();
@@ -963,6 +964,10 @@ async function viewSettings() {
         <label>Holidays<select name="wd_holidays">${Object.entries(S.holiday_presets).map(([v, l]) => `<option value="${v}" ${v === S.workdays.holidays ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
         <label>Other days off <span class="hint">YYYY-MM-DD, one per line or comma-separated</span><textarea name="wd_extra" rows="2" placeholder="2026-11-27">${esc(S.workdays.extra.join("\n"))}</textarea></label>
       </div>
+      <h3>Item keys</h3>
+      <div class="row">
+        <label>Prefix <span class="hint">items are numbered ${esc(S.ref_prefix)}-1, ${esc(S.ref_prefix)}-2, …; 1-6 letters or digits. Give each copy its own prefix.</span><input name="ref_prefix" value="${esc(S.ref_prefix)}" maxlength="6" autocapitalize="characters" autocomplete="off" style="max-width:8rem"></label>
+      </div>
       <div class="actions"><button class="primary">Save</button></div>
     </form>
     ${(S.projects || []).length ? `<section class="panel" id="proj-panel"><h2>Projects</h2>
@@ -993,6 +998,7 @@ async function viewSettings() {
           holidays: f.wd_holidays,
           extra: f.wd_extra.split(/[\s,]+/).filter(Boolean),
         },
+        ref_prefix: f.ref_prefix,
       })) };
       toast("Saved");
       renderAreas();

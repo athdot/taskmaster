@@ -15,6 +15,8 @@ for what it does. Machine-specific notes, if any, are in `CLAUDE.local.md` (git-
 - `taskmaster/quarter.py`: Quarterly review (`/api/quarter?year&q&area`), current vs previous quarter, all from items + events.
 - `taskmaster/export_md.py`: Markdown for both reports (`/api/report.md`, `/api/quarter.md`, served as attachments).
 - Notepad: `items.notepad` column, `PUT /api/items/{id}/notepad`. Local only: allowed on synced items, never sent (`notepad` events are not in `sync.EVENT_TYPES`, so `outgoing()` skips them). At most one `notepad` event per item per day.
+- Item keys (0.5.0): `items.seq` (this copy's number, never reused: `meta ref_last`) and `items.ref` ("TM-12"; prefix `meta ref_prefix`, Settings). Synced items keep the sender's `ref` (optional bare field). `items.resolve()` turns a key or id into an id (`GET /api/items/{key}` accepts both).
+- `taskmaster/assist.py` + `scripts/mcp_server.py` (stdlib only, talks HTTP to `/api/assist/*`): context, find, item, preview (applied to an in-memory copy of the DB, nothing saved) and apply. Changes go through items.py/handover.py like the UI; events get `meta.via = "assistant"` (`items.EVENT_TAGS`); applied `source_ref`s are kept in `source_refs` and skipped next time. Local only, never synced. No delete tools.
 - `taskmaster/handover.py`: items and milestones entered on the receiving copy for a sending copy (see Design rules).
 - `taskmaster/sync.py`: one-way sync between copies. Receiver `/api/sync/status|push` (bearer token); sender loop when `TASKMASTER_SYNC_URL` is set; `/api/outbox` = this copy's sync state for Settings. A copy with a sync URL sends and never receives.
 - `taskmaster/app.py`: FastAPI routes under `/api`, serves `static/`.

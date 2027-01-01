@@ -10,7 +10,7 @@ from fastapi import Body, Depends, FastAPI, Header, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, db, export_md, handover, items, quarter, review, stats, sync, workdays
+from . import __version__, assist, db, export_md, handover, items, quarter, review, stats, sync, workdays
 
 STATIC = Path(__file__).parent / "static"
 
@@ -131,6 +131,11 @@ def put_settings(data: dict = Body(...), conn: sqlite3.Connection = Conn):
         db.set_meta(conn, "workdays", workdays.check(data["workdays"], db.settings(conn)["areas"]))
     if isinstance(data.get("project_colors"), dict):
         items.set_project_colors(conn, data["project_colors"])
+    if "ref_prefix" in data:
+        try:
+            db.set_ref_prefix(conn, data["ref_prefix"])
+        except ValueError as e:
+            raise items.Invalid(str(e))
     if "hide_synced" in data:
         db.set_meta(conn, "hide_synced", bool(data["hide_synced"]))
     if isinstance(data.get("area_owner"), dict) and sync.receives():
@@ -178,6 +183,7 @@ def cancel_remote_action(action_id: int, conn: sqlite3.Connection = Conn):
 
 @app.get("/api/items/{item_id}")
 def get_item(item_id: str, conn: sqlite3.Connection = Conn):
+    item_id = items.resolve(conn, item_id)  # an id or a key (TM-12)
     item = items.get(conn, item_id)
     row = items.decorate(conn, [items.get(conn, item_id, full=False)])[0]
     return {**item, **{k: row[k] for k in ("position", "idle_days", "stale", "nudge_after", "workdays")},
@@ -249,6 +255,34 @@ def toggle_check(item_id: str, check_id: int, data: dict = Body(...), conn: sqli
 @app.delete("/api/items/{item_id}/checklist/{check_id}")
 def delete_check(item_id: str, check_id: int, conn: sqlite3.Connection = Conn):
     return items.delete_check(conn, item_id, check_id)
+
+
+# Assistant (MCP server) -----------------------------------------------------------------------
+
+@app.get("/api/assist/context")
+def assist_context(conn: sqlite3.Connection = Conn):
+    return assist.context(conn)
+
+
+@app.get("/api/assist/find")
+def assist_find(q: str = "", status: str | None = None, area: str | None = None,
+                project: str | None = None, limit: int = 25, conn: sqlite3.Connection = Conn):
+    return assist.find(conn, q, status, area, project, limit)
+
+
+@app.get("/api/assist/item/{key}")
+def assist_item(key: str, conn: sqlite3.Connection = Conn):
+    return assist.item(conn, key)
+
+
+@app.post("/api/assist/preview")
+def assist_preview(data: dict = Body(...), conn: sqlite3.Connection = Conn):
+    return assist.run(conn, data.get("changes"), apply=False)
+
+
+@app.post("/api/assist/apply")
+def assist_apply(data: dict = Body(...), conn: sqlite3.Connection = Conn):
+    return assist.run(conn, data.get("changes"), apply=True)
 
 
 # Review, report, stats ---------------------------------------------------------------------
