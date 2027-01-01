@@ -158,7 +158,9 @@ def item(conn, key: str) -> dict:
     for e in sorted(it["events"], key=lambda e: (e["at"], e["id"])):
         if e["type"] in ("notepad", "edit", "rank", "step"):
             continue
-        h = {"event_id": e["id"], "date": db.parse_ts(e["at"]).astimezone(db.TZ).strftime("%Y-%m-%d %H:%M"),
+        local = db.parse_ts(e["at"]).astimezone(db.TZ)
+        timed = e["meta"].get("time", (local.hour, local.minute) != (12, 0)) if e["meta"].get("backdated") else True
+        h = {"event_id": e["id"], "date": local.strftime("%Y-%m-%d %H:%M" if timed else "%Y-%m-%d"),
              "type": {"created": "received", "reopened": "reopened"}.get(e["type"], e["type"])}
         if e["type"] in ("status", "reopened"):
             h["type"] = e["to_status"] if e["type"] == "status" else "reopened (active again)"

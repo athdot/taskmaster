@@ -41,6 +41,24 @@ function when(ts) {
   if (days < 7) return `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
   return d.toLocaleDateString([], { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 }
+// Whether an event's time of day is known: live entries always; past ones only if a time was
+// given (meta.time; before 0.5.1, dates alone were stored at noon).
+function timeKnown(e) {
+  if (!e.meta?.backdated) return true;
+  if ("time" in e.meta) return !!e.meta.time;
+  const d = new Date(e.at);
+  return !(d.getHours() === 12 && d.getMinutes() === 0);
+}
+function hhmm(ts) { return new Date(ts).toTimeString().slice(0, 5); }
+function evWhen(e) {
+  if (!e.meta?.backdated) return when(e.at);
+  const day = dayStr(localDay(e.at));
+  return timeKnown(e) ? `${day}, ${new Date(e.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : day;
+}
+function createdTime(it) {
+  const c = (it.events || []).find((e) => e.type === "created");
+  return c && !timeKnown(c) ? "" : hhmm(it.created_at);
+}
 function localDay(ts) { return new Date(ts).toLocaleDateString("en-CA"); } // YYYY-MM-DD, local
 function todayStr() { return new Date().toLocaleDateString("en-CA"); }
 // What can have happened to an item, for past milestones.
@@ -424,7 +442,7 @@ async function viewItem(id) {
   const m = it.metrics;
   const editable = it.origin === S.instance && !(it.handover || "").endsWith(":collected");
   const canEdit = (e) => editable && ["status", "reopened", "note"].includes(e.type);
-  const ev = it.events.map((e) => `<li><div class="when">${e.meta?.backdated ? dayStr(localDay(e.at)) : when(e.at)}</div><div class="what">${eventText(e)}${e.meta?.edited ? ` <span class="muted">· corrected</span>` : e.meta?.backdated ? ` <span class="muted">· logged later</span>` : ""}${e.meta?.via === "assistant" ? ` <span class="muted" title="Added by an AI assistant through the Taskmaster MCP server">· imported</span>` : ""}${canEdit(e) ? `<button class="link small edit-ev no-print" data-eid="${e.id}" title="Correct or remove this entry">Edit</button>` : ""}</div></li>`).join("");
+  const ev = it.events.map((e) => `<li><div class="when">${evWhen(e)}</div><div class="what">${eventText(e)}${e.meta?.edited ? ` <span class="muted">· corrected</span>` : e.meta?.backdated ? ` <span class="muted">· logged later</span>` : ""}${e.meta?.via === "assistant" ? ` <span class="muted" title="Added by an AI assistant through the Taskmaster MCP server">· imported</span>` : ""}${canEdit(e) ? `<button class="link small edit-ev no-print" data-eid="${e.id}" title="Correct or remove this entry">Edit</button>` : ""}</div></li>`).join("");
   const opt = (list, v) => list.map((x) => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("");
   if (it.origin !== S.instance) {
     // Synced from another copy: bare and read-only here.
@@ -498,7 +516,7 @@ async function viewItem(id) {
               <label>Source<select name="source"><option value="">–</option>${opt(S.sources, it.source)}</select></label>
             </div>
             <div class="row">
-              <label>Received<input type="date" name="came_in" value="${localDay(it.created_at)}" max="${todayStr()}"></label>
+              <label>Received<span class="date-time"><input type="date" name="came_in" value="${localDay(it.created_at)}" max="${todayStr()}"><input type="time" name="came_in_time" value="${createdTime(it)}" aria-label="Time received (optional)" title="Time (optional; without one, 9:00 am)"></span></label>
               <label>Due <span class="hint">optional</span><input type="date" name="due" value="${it.due || ""}"></label>
             </div>
             <div class="row">
@@ -548,14 +566,18 @@ async function viewItem(id) {
   });
   $("#edit-form").onsubmit = async (e) => {
     e.preventDefault();
-    await api("PATCH", `/api/items/${id}`, Object.fromEntries(new FormData(e.target))).then(async () => { toast("Saved"); await loadPeople(); reload(); }, fail);
+    const body = Object.fromEntries(new FormData(e.target));
+    // The received time is sent only when it was changed (it is stored to the second).
+    if (body.came_in_time && (body.came_in_time !== createdTime(it) || body.came_in !== localDay(it.created_at))) body.came_in += `T${body.came_in_time}`;
+    delete body.came_in_time;
+    await api("PATCH", `/api/items/${id}`, body).then(async () => { toast("Saved"); await loadPeople(); reload(); }, fail);
   };
   $$(".edit-ev").forEach((b) => b.onclick = () => editEvent(it, it.events.find((e) => String(e.id) === b.dataset.eid), reload));
   $("#past-ms").onclick = async () => {
     const r = await ask("Add a past milestone", [
       { name: "status", label: "Milestone", type: "select", options: MILESTONE, value: "delivered" },
       { name: "date", label: "Date", type: "date", required: true, value: todayStr(), max: todayStr() },
-      { name: "time", label: "Time (optional)", type: "time" },
+      { name: "time", label: "Time (optional; without one, 9:00 am)", type: "time" },
       { name: "waiting_on", label: "Handed to", list: "people", when: "status=waiting" },
       { name: "reason", label: "Details or reason (required for notes, parking and dropping)", type: "textarea" },
       { name: "park_until", label: "Review date (if the item is still parked)", type: "date", when: "status=parked" },
@@ -574,13 +596,12 @@ async function viewItem(id) {
 // nothing is saved if it no longer adds up.
 async function editEvent(it, e, reload) {
   const kind = e.type === "note" ? "note" : e.to_status;
-  const d = new Date(e.at);
   const day = localDay(e.at);
-  const hhmm = e.meta?.backdated ? "" : d.toTimeString().slice(0, 5);
+  const t0 = timeKnown(e) ? hhmm(e.at) : "";
   const r = await ask("Correct this entry", [
     { name: "status", label: "Milestone", type: "select", options: MILESTONE, value: kind },
     { name: "date", label: "Date", type: "date", required: true, value: day, max: todayStr() },
-    { name: "time", label: "Time (optional)", type: "time", value: hhmm },
+    { name: "time", label: "Time (optional; without one, 9:00 am)", type: "time", value: t0 },
     { name: "waiting_on", label: "Handed to", list: "people", when: "status=waiting", value: e.meta?.waiting_on || "" },
     { name: "reason", label: "Details or reason (required for notes, parking and dropping)", type: "textarea", value: e.detail || "" },
     { name: "park_until", label: "Review date (if the item is still parked)", type: "date", when: "status=parked", value: e.meta?.park_until || "" },
@@ -592,7 +613,7 @@ async function editEvent(it, e, reload) {
     return api("DELETE", url).then(() => { toast("Entry removed"); reload(); }, fail);
   }
   const body = { status: r.status, reason: r.reason, waiting_on: r.waiting_on, park_until: r.park_until || null };
-  if (r.date !== day || (r.time || "") !== hhmm) body.at = r.time ? `${r.date}T${r.time}` : r.date;
+  if (r.date !== day || (r.time || "") !== t0) body.at = r.time ? `${r.date}T${r.time}` : r.date;
   await api("PATCH", url, body).then(() => { toast("Entry corrected"); reload(); }, fail);
 }
 
@@ -625,13 +646,13 @@ function wireRemote(it, reload) {
     const r = await ask(`Change for the ${it.origin} copy`, [
       { name: "status", label: "What happened", type: "select", options: [["note", "Journal entry"], ...MILESTONE.filter(([v]) => v !== "note")], value: "note" },
       { name: "date", label: "Date", type: "date", required: true, value: todayStr(), max: todayStr() },
-      { name: "time", label: "Time (optional)", type: "time" },
+      { name: "time", label: "Time (optional; without one, 9:00 am)", type: "time" },
       { name: "waiting_on", label: "Handed to", list: "people", when: "status=waiting" },
       { name: "reason", label: "Text or reason (required for journal entries, parking and dropping)", type: "textarea" },
       { name: "park_until", label: "Review date", type: "date", when: "status=parked" },
     ], "Queue");
     if (!r) return;
-    const at = r.time ? `${r.date}T${r.time}` : r.date === todayStr() ? undefined : r.date;
+    const at = r.time ? `${r.date}T${r.time}` : r.date;
     await api("POST", `/api/items/${it.id}/remote_actions`, { status: r.status, at, waiting_on: r.waiting_on, reason: r.reason, park_until: r.park_until || null })
       .then(() => { toast(`Queued for the ${esc(it.origin)} copy`); reload(); }, fail);
   };
@@ -1034,7 +1055,7 @@ function pastRow(status = "delivered") {
   const row = document.createElement("div");
   row.className = "past-row";
   row.innerHTML = `
-    <input type="date" class="p-at" required max="${todayStr()}" aria-label="Date">
+    <span class="date-time"><input type="date" class="p-at" required max="${todayStr()}" aria-label="Date"><input type="time" class="p-time" aria-label="Time (optional)" title="Time (optional; without one, 9:00 am)"></span>
     <select class="p-status" aria-label="What happened">${MILESTONE.map(([v, l]) => `<option value="${v}" ${v === status ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
     <input class="p-text" list="people" autocomplete="off">
     <label class="p-until">look again on<input type="date"></label>
@@ -1076,12 +1097,13 @@ async function submitIntake(e) {
     const history = $$("#past-rows .past-row").map((r) => {
       const status = $(".p-status", r).value;
       const text = $(".p-text", r).value.trim();
-      return { at: $(".p-at", r).value, status, waiting_on: status === "waiting" ? text : "",
+      const t = $(".p-time", r).value;
+      return { at: $(".p-at", r).value + (t ? `T${t}` : ""), status, waiting_on: status === "waiting" ? text : "",
                reason: status === "waiting" ? "" : text, park_until: $(".p-until input", r).value || null };
     });
     // The item starts Active unless the first milestone is starting work (then it starts in the inbox).
     body.status = history[0]?.status === "active" ? "inbox" : "active";
-    body.came_in = d.came_in;
+    body.came_in = d.came_in + (d.came_in_time ? `T${d.came_in_time}` : "");
     body.history = history;
   }
   try {

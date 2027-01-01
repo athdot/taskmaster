@@ -47,23 +47,41 @@ def _check_date(value, field):
         raise Invalid(f"{field.capitalize()} must be a date (YYYY-MM-DD).")
 
 
-def _past_ts(value, field) -> str:
-    """A past moment from 'YYYY-MM-DD' (taken as noon, local time) or 'YYYY-MM-DDTHH:MM'."""
+# A past date given without a time means this time of day (local). With a time, durations are
+# exact: 5 pm to 9 am the next day is 16 hours, not a day.
+DEFAULT_TIME = time(9, 0)
+
+
+def _past_when(value, field) -> tuple[str, bool]:
+    """(UTC timestamp, whether a time was given) for 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM'."""
     try:
         if isinstance(value, str) and len(value) == 10:
-            d = date.fromisoformat(value)
-            if d == db.today():
-                return db.now()  # "today" means now, so it sorts after today's events
-            local = datetime.combine(d, time(12, 0), db.TZ)
+            local, timed = datetime.combine(date.fromisoformat(value), DEFAULT_TIME, db.TZ), False
         else:
-            local = datetime.fromisoformat(value)
+            local, timed = datetime.fromisoformat(value), True
             local = local.replace(tzinfo=db.TZ) if local.tzinfo is None else local
     except (TypeError, ValueError):
         raise Invalid(f"{field.capitalize()} must be a date (YYYY-MM-DD) or a date and time.")
     ts = local.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     if ts > db.now():
+        if not timed and local.date() == db.today():
+            return db.now(), False  # today, before 9 am: now
         raise Invalid(f"{field.capitalize()} cannot be in the future.")
-    return ts
+    return ts, timed
+
+
+def _past_ts(value, field) -> str:
+    return _past_when(value, field)[0]
+
+
+def _day_slot(conn, item_id, ts, exclude=None) -> str:
+    """Where an entry without a time goes on its day: 9 am, or after what the item already has
+    later that day (so a later entry never lands before an earlier one)."""
+    day = db.local_date(ts)
+    same = [r["at"] for r in conn.execute(
+        "SELECT at FROM events WHERE item_id = ? AND type IN ('created', 'status', 'reopened', 'note') "
+        "AND id != ?", (item_id, exclude or 0)) if db.local_date(r["at"]) == day]
+    return max([ts, *same])
 
 
 def _clean(fields: dict) -> dict:
@@ -117,7 +135,7 @@ def create(conn: sqlite3.Connection, data: dict) -> dict:
     if status not in ("inbox", "active"):
         raise Invalid("A new item must start in the inbox or as active.")
     ts = db.now()
-    came_in = _past_ts(data["came_in"], "came in") if data.get("came_in") else ts
+    came_in, timed = _past_when(data["came_in"], "came in") if data.get("came_in") else (ts, True)
     seq, ref = db.next_ref(conn)
     item = {
         "id": db.new_id(),
@@ -149,7 +167,7 @@ def create(conn: sqlite3.Connection, data: dict) -> dict:
     )
     _event(conn, item["id"], "created", to_status=status, at=came_in,
            meta={"load": item["load_at_intake"], "load_area": item["load_at_intake_area"],
-                 **({"backdated": True} if came_in != ts else {})})
+                 **({"backdated": True, "time": timed} if came_in != ts else {})})
     if data.get("note"):
         _event(conn, item["id"], "note", detail=data["note"].strip(), at=came_in)
     for i, text in enumerate(data.get("checklist") or []):
@@ -358,12 +376,16 @@ def _add_history(conn, item_id, entries: list) -> None:
         kind = e.get("status")
         if kind not in MILESTONES:
             raise Invalid(f"Milestone {n}: the type must be one of: {', '.join(MILESTONES)}.")
-        at = _past_ts(e.get("at"), f"milestone {n} date")
+        at, timed = _past_when(e.get("at"), f"milestone {n} date")
+        if e.get("time") is False:  # already resolved to 9 am (queued on another copy)
+            timed = False
+        if not timed:
+            at = _day_slot(conn, item_id, at)
         if at < created:
             raise Invalid(f"Milestone {n} is dated before the item was received "
                           f"({db.local_date(created).isoformat()}).")
         reason = (e.get("reason") or "").strip()
-        meta = {"backdated": True}
+        meta = {"backdated": True, "time": timed}
         if kind == "note":
             if not reason:
                 raise Invalid(f"Milestone {n}: the note is empty.")
@@ -487,7 +509,10 @@ def edit_event(conn, item_id, event_id: int, data: dict) -> dict:
         raise Invalid(f"The type must be one of: {', '.join(MILESTONES)}.")
     at = ev["at"]
     if data.get("at"):
-        at = _past_ts(data["at"], "date")
+        at, timed = _past_when(data["at"], "date")
+        if not timed:
+            at = _day_slot(conn, item_id, at, exclude=ev["id"])
+        meta["time"] = timed
         created = conn.execute("SELECT at FROM events WHERE item_id = ? AND type = 'created'",
                                (item_id,)).fetchone()["at"]
         if at < created:
@@ -496,6 +521,8 @@ def edit_event(conn, item_id, event_id: int, data: dict) -> dict:
     reason = (data["reason"] if "reason" in data else ev["detail"]) or ""
     reason = reason.strip()
     new_meta = {k: meta[k] for k in ("backdated",) if meta.get(k)}
+    if meta.get("backdated") and "time" in meta:
+        new_meta["time"] = meta["time"]
     new_meta["edited"] = db.now()
     if kind == "note":
         if not reason:

@@ -90,8 +90,10 @@ def _check_action(data: dict) -> dict:
     kind = data.get("status")
     if kind not in ACTION_KINDS:
         raise items.Invalid(f"The type must be one of: {', '.join(ACTION_KINDS)}.")
-    at = items._past_ts(data.get("at") or db.now(), "date")
+    at, timed = items._past_when(data.get("at") or db.now(), "date")
     out = {"status": kind, "at": at, "reason": (data.get("reason") or "").strip()}
+    if not timed:
+        out["time"] = False  # a date without a time: placed on that day by the other copy
     if kind == "note" and not out["reason"]:
         raise items.Invalid("The journal entry is empty.")
     if kind == "waiting":
@@ -264,6 +266,8 @@ def apply_action(conn, a: dict) -> None:
         raise items.Invalid("The change has no date.")
     db.parse_ts(at)
     entry["at"] = min(at, db.now())
+    if a.get("time") is False:
+        entry["time"] = False
     items._add_history(conn, a["item_id"], [entry])
     items._replay(conn, a["item_id"])
     conn.execute("UPDATE items SET touched_at = MAX(touched_at, ?) WHERE id = ?", (entry["at"], a["item_id"]))

@@ -51,7 +51,7 @@
     <details id="past">
       <summary>Log past work</summary>
       <p class="hint">For work already completed or in progress. Statistics use these dates as if they had been recorded at the time.</p>
-      <label>Received on<input name="came_in" type="date"></label>
+      <label>Received on <span class="hint">time optional; without one, 9:00 am</span><span class="date-time"><input name="came_in" type="date"><input name="came_in_time" type="time" aria-label="Time received (optional)"></span></label>
       <div class="hint">Milestones since then, oldest first. The item starts as Active; add "Active" first if it was in the inbox before work started.</div>
       <div id="past-rows"></div>
       <button type="button" class="small" id="past-add">+ Milestone</button>

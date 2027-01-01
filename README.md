@@ -68,6 +68,10 @@ Each item is in exactly one state:
   On an existing item, *+ Past milestone* adds one later, and *Received* can be set to an
   earlier date. Stats treat backdated entries the same as live ones, including the workload
   at intake. The history marks them "logged later".
+
+  Every date can take an optional time. A date alone counts as 9:00 am that day (placed after
+  anything the item already has later that day); with times, durations are exact: received
+  at 5 pm and delivered at 9 am the next day is 16 hours, not a day.
 - **Corrections.** *Edit* on any milestone or journal entry in an item's history changes its
   type, date, reason, hand-off or review date, or removes it. The whole history is checked
   again; nothing is saved if it no longer adds up. Corrections reach a receiving copy at the

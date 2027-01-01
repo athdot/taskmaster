@@ -82,7 +82,8 @@ Taskmaster is the owner's tracker of work and personal commitments. Items have a
 an area, a status (inbox, active, waiting, parked, delivered, dropped) and a history of dated
 milestones. Stats (turnaround, time waiting on others, reopen rate) are computed from that history,
 so dates matter: use the date something happened (the email's or meeting's date), never today's
-date for past events.
+date for past events. Give the time too when the source has it (YYYY-MM-DDTHH:MM, local time):
+a date alone counts as 9:00 am, so durations under a day are only exact with times.
 
 How to work with it:
 1. Call taskmaster_context first: areas, projects, people, and every open item.
