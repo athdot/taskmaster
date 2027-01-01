@@ -121,7 +121,7 @@ async function build() {
     const e = text(w, error && /Taskmaster/.test(error) ? error : `Check the address (${BASE}) and the network.`, 12, DIM);
     e.lineLimit = 3;
   } else if (!data.items.length) {
-    text(w, data.off_areas && data.off_areas.length ? "Nothing due. Enjoy the day off." : "Nothing pressing today.", 14, DIM);
+    text(w, data.off_areas && data.off_areas.length ? "Day off: nothing due." : "Nothing pressing today.", 14, DIM);
   } else {
     data.items.slice(0, ROWS).forEach((it, i) => {
       if (i) w.addSpacer(FAMILY === "large" ? 9 : 6);
